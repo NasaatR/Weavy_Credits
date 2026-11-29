@@ -1,10 +1,13 @@
 /* Shared dock and preview styling. Only interaction properties animate. */
 :is(.dock, #dock-preview-box) {
   box-sizing: border-box;
-  display: inline-flex; align-items: center; gap: 4px; padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
   background: var(--wcr-surface, #212126);
   color: var(--wcr-on-bg, #fff);
-  border: var(--wcr-border-width, 1px) solid var(--wcr-border-color, rgba(255,255,255,.14));
+  border: var(--wcr-border-width, 1px) solid var(--wcr-border-color, rgba(255, 255, 255, .14));
   border-radius: var(--wcr-radius, 9px);
   opacity: 1;
   backdrop-filter: var(--wcr-blur, none);
@@ -13,49 +16,106 @@
 }
 :is(.dock, #dock-preview-box) :is(button, [data-clip-id]) {
   box-sizing: border-box;
-  width: var(--wcr-btn-size, 36px) !important; height: var(--wcr-btn-size, 36px) !important;
-  min-width: var(--wcr-btn-size, 36px) !important; max-width: var(--wcr-btn-size, 36px) !important;
+  width: var(--wcr-btn-size, 36px) !important;
+  height: var(--wcr-btn-size, 36px) !important;
+  min-width: var(--wcr-btn-size, 36px) !important;
+  max-width: var(--wcr-btn-size, 36px) !important;
   min-height: var(--wcr-btn-size, 36px) !important;
-  display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0;
-  padding: 0; font: 16px/1 system-ui; cursor: pointer;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0;
+  font: 16px/1 system-ui;
+  cursor: pointer;
   box-shadow: none;
-  border: 0; border-radius: var(--wcr-button-radius, 8px);
-  background: color-mix(in srgb, var(--wcr-on-bg, #fff) 7%, transparent);
+  border: 0;
+  border-radius: var(--wcr-button-radius, 8px);
+  background: color-mix(in srgb, var(--wcr-on-bg, #fff) 8%, transparent);
   color: var(--wcr-on-bg, #fff);
   transition: background-color .14s ease, transform .14s ease;
 }
 :is(.dock, #dock-preview-box) button:hover {
-  background: color-mix(in srgb, var(--wcr-on-bg, #fff) 15%, transparent);
+  background: color-mix(in srgb, var(--wcr-on-bg, #fff) 16%, transparent);
   transform: translateY(-1px);
 }
-:is(.dock, #dock-preview-box) button:active {transform: scale(.95)}
+:is(.dock, #dock-preview-box) button:active { transform: scale(.95); }
 :is(.dock, #dock-preview-box) button:focus-visible {
-  outline: 2px solid var(--wcr-accent); outline-offset: 2px;
+  outline: 2px solid var(--wcr-accent);
+  outline-offset: 2px;
 }
 :is(.dock, #dock-preview-box) [data-wcr-role="primary"] {
-  background: var(--wcr-accent) !important; color: var(--wcr-on-accent) !important; filter: none;
+  background: var(--wcr-accent) !important;
+  color: var(--wcr-on-accent) !important;
+  filter: none;
 }
 :is(.dock, #dock-preview-box)[data-accent-mode="minimal"] [data-wcr-role="primary"] {
-  background: transparent !important; color: var(--wcr-accent) !important;
+  background: transparent !important;
+  color: var(--wcr-accent) !important;
   box-shadow: inset 0 0 0 1px var(--wcr-accent);
 }
 :is(.dock, #dock-preview-box)[data-accent-mode="strong"] button:not([data-wcr-role="primary"]) {
   background: rgba(var(--wcr-accent-rgb), .2);
 }
 :is(.dock, #dock-preview-box)[data-accent-mode="strong"] button:hover {
-  background: var(--wcr-accent) !important; color: var(--wcr-on-accent) !important;
+  background: var(--wcr-accent) !important;
+  color: var(--wcr-on-accent) !important;
 }
-:is(.dock, #dock-preview-box) svg {width:18px;height:18px;pointer-events:none}
-.dock-handle {color:inherit;opacity:.55}
+:is(.dock, #dock-preview-box) svg { width: 18px; height: 18px; pointer-events: none; }
+
+.dock-handle {
+  color: inherit;
+  opacity: .48;
+  cursor: grab;
+  font-size: 15px;
+  padding: 2px 3px;
+  transition: opacity .14s ease;
+}
+.dock:hover .dock-handle { opacity: .82; }
+
 @media (prefers-reduced-motion: reduce) {
-  :is(.dock, #dock-preview-box) button {transition:none!important}
-  :is(.dock, #dock-preview-box) button:hover {transform:none}
+  :is(.dock, #dock-preview-box) button,
+  .dock-handle { transition: none !important; }
+  :is(.dock, #dock-preview-box) button:hover { transform: none; }
 }
 
 /* Emoji glyphs are optically centered separately from the button hit target. */
-:is(.dock, #dock-preview-box) .wcr-glyph {display:block;line-height:1;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",system-ui;transform:translateY(-1px);pointer-events:none}
+:is(.dock, #dock-preview-box) .wcr-glyph,
+.wcr-glyph {
+  display: block;
+  line-height: 1;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", system-ui;
+  transform: translateY(-1px);
+  pointer-events: none;
+}
 
-.dock .value{font-size:13px;font-weight:600;white-space:nowrap}.dock .muted{font-size:12px;opacity:.65;white-space:nowrap}.dock .sep{height:20px;width:1px;background:var(--wcr-border-color);margin:0 5px}.dock-handle{cursor:grab;font-size:15px;padding:4px}.dock .plan-label{font:11px/1.2 system-ui;white-space:nowrap;margin-left:3px;opacity:.7}#dock-preview-box .value{font-size:13px;font-weight:600}.wcr-glyph{display:block;line-height:1;transform:translateY(-1px);font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",system-ui;pointer-events:none}
+.dock .value,
+#dock-preview-box .value {
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  letter-spacing: -.15px;
+}
+.dock .muted {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: .68;
+  white-space: nowrap;
+}
+.dock .sep {
+  height: 20px;
+  width: 1px;
+  background: var(--wcr-border-color, rgba(255, 255, 255, .14));
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+.dock .plan-label {
+  font: 11px/1.2 system-ui;
+  white-space: nowrap;
+  margin-left: 3px;
+  opacity: .7;
+}
 
 /* No layout reads/writes for each pointermove; translate is a separate layer. */
 .dock { cursor: grab; }

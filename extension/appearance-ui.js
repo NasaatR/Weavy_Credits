@@ -14,11 +14,11 @@ export function appearanceSections(settings,{el,btn,field,input,actions,save}){
  const controls=new Map();
  const paint=()=>{APPEARANCE.apply(preview,value);applyPageAppearance({...settings,appearance:value});for(const [k,c]of controls){if(c.input.type==='checkbox')c.input.checked=value[k];else c.input.value=value[k];if(c.output)c.output.textContent=c.format(value[k]);}};
  const persist=async()=>{
-  if(busy){pending=true;return;}busy=true;pending=false;status.textContent='Сохранение…';const snapshot=APPEARANCE.snapshot(value);
-  try{await save(snapshot);status.textContent='✓ Сохранено';}catch(e){status.textContent='Не сохранено: '+e.message;}
+  if(busy){pending=true;return;}busy=true;pending=false;status.dataset.state='saving';status.textContent='Сохранение…';const snapshot=APPEARANCE.snapshot(value);
+  try{await save(snapshot);status.dataset.state='ok';status.textContent='✓ Сохранено';}catch(e){status.dataset.state='error';status.textContent='Не сохранено: '+e.message;}
   finally{busy=false;if(pending)persist();paint();}
  };
- const change=(key,v)=>{value=APPEARANCE.snapshot({...value,[key]:v});paint();status.textContent='Есть изменения…';clearTimeout(timer);timer=setTimeout(persist,140);};
+ const change=(key,v)=>{value=APPEARANCE.snapshot({...value,[key]:v});paint();status.dataset.state='dirty';status.textContent='Есть изменения…';clearTimeout(timer);timer=setTimeout(persist,140);};
  const color=(key,label)=>{const i=input(key,value[key],'color');const code=el('code',{},value[key]);i.oninput=()=>change(key,i.value);controls.set(key,{input:i,output:code,format:v=>v});return field(label,el('div',{class:'color-row'},i,code));};
  const range=(key,label,min,max,unit='px',step=1,format=v=>v+' '+unit)=>{const i=input(key,value[key],'range',{min,max,step}),o=el('output',{},format(value[key]));i.oninput=()=>change(key,Number(i.value));controls.set(key,{input:i,output:o,format});return field(label,el('div',{class:'range-row'},i,o));};
  const select=(key,label,options)=>{const i=el('select',{name:key},...options.map(([v,t])=>el('option',{value:v},t)));i.value=value[key];i.onchange=()=>change(key,key==='dockButtonSize'?Number(i.value):i.value);controls.set(key,{input:i});return field(label,i);};

@@ -37,7 +37,7 @@ export function modelPicker({entries,value='',fallbackValue='',suggestedFor='',s
  const activate=(i,scroll=true)=>{options[active]?.classList.remove('focused');active=i;const n=options[i];if(n){n.classList.add('focused');search.setAttribute('aria-activedescendant',n.id);if(scroll)n.scrollIntoView?.({block:'nearest'});}else search.removeAttribute('aria-activedescendant');};
  const choose=async entry=>{
   if(saving)return;let failed=false;saving=true;search.disabled=true;box.setAttribute('aria-busy','true');status.dataset.state='saving';status.textContent='Сохраняю модель и пересчитываю…';
-  try{await onSelect(entry.model||null);value=entry.model;close();status.textContent=value?'Модель сохранена':'Автоматическое определение восстановлено';}
+  try{await onSelect(entry.model||null);value=entry.model;close();status.dataset.state='ok';status.textContent=value?'Модель сохранена':'Автоматическое определение восстановлено';}
   catch(e){failed=true;status.dataset.state='error';status.textContent=e.message||'Не удалось сохранить модель';}
   finally{saving=false;search.disabled=false;box.removeAttribute('aria-busy');if(failed&&search.isConnected){restoreFocus=true;search.focus?.({preventScroll:true});}}
  };
