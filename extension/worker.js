@@ -5,10 +5,10 @@ import {catalogEntry,canonicalModelName} from './pricing.js';
 import {ingestNative,nativeDiagnostics,initNative,cleanEndpoint} from './native.js';
 import {initial,migrate,pricingAudit,cleanRun,cleanRate,cleanProfile,cleanSettings,addRuns,fileKey,safeUrl,validateBackup,text,id,number,key,cleanShape,modelAssignmentKey,equivalentNameKeys,normalizedModelAssignmentKey} from './core.js';
 let database,queue=Promise.resolve();
-function db(){return database??=new Promise((resolve,reject)=>{const r=indexedDB.open('weavy-credits',1);r.onupgradeneeded=()=>r.result.createObjectStore('state');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+function db(){return database??=new Promise((resolve,reject)=>{const r=indexedDB.open('weavy-credits',1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('state'))r.result.createObjectStore('state');};r.onsuccess=()=>{const d=r.result;d.onclose=()=>{if(database)database=null;};d.onversionchange=()=>{d.close();database=null;};resolve(d);};r.onerror=()=>{database=null;reject(r.error);};});}
 async function read(){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('state'),r=t.objectStore('state').get('main');r.onsuccess=()=>{try{resolve(migrate(r.result));}catch(e){reject(e);}};r.onerror=()=>reject(r.error);});}
 async function write(s){s.updatedAt=new Date().toISOString();if(JSON.stringify(s).length>40*1024*1024)throw Error('Хранилище достигло защитного лимита 40 МБ. Экспортируйте резервную копию.');const d=await db();await new Promise((resolve,reject)=>{const t=d.transaction('state','readwrite');t.objectStore('state').put(s,'main');t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error||Error('Запись отменена'));});chrome.runtime.sendMessage({type:'changed'}).catch(()=>{});const tabs=await chrome.tabs.query({url:'https://app.weavy.ai/*'});for(const tab of tabs)chrome.tabs.sendMessage(tab.id,{type:'changed'}).catch(()=>{});}
-function undoSnapshot(s){return {settings:s.settings,rates:s.rates,mappings:s.mappings,modelAssignments:{...s.modelAssignments},profiles:s.profiles};}
+function undoSnapshot(s){return structuredClone({settings:s.settings,rates:s.rates,mappings:s.mappings,modelAssignments:s.modelAssignments,profiles:s.profiles});}
 function undoPoint(s){s.undo.push(undoSnapshot(s));s.undo=s.undo.slice(-20);s.redo=[];}
 async function context(tabId){if(!Number.isInteger(tabId))return null;return (await chrome.storage.session.get('tab:'+tabId))['tab:'+tabId]||null;}
 function trusted(sender){return !sender.tab&&sender.id===chrome.runtime.id&&sender.url?.startsWith(chrome.runtime.getURL(''));}
@@ -59,9 +59,9 @@ async function route(m,sender){
  else if(m.type==='profile'){const p=cleanProfile(m.profile);undoPoint(s);s.profiles=s.profiles.filter(x=>x.id!==p.id);s.profiles.push(p);}
  else if(m.type==='importRuns'){addRuns(s,m.runs);}
  else if(m.type==='restore'){const incoming=validateBackup(m.backup);addRuns(s,Object.values(incoming.runs));s.files={...s.files,...incoming.files};undoPoint(s);s.modelAssignments=m.replaceSettings?incoming.modelAssignments:{...s.modelAssignments,...incoming.modelAssignments};if(m.replaceSettings){s.settings=incoming.settings;s.rates=incoming.rates;s.mappings=incoming.mappings;s.profiles=incoming.profiles;}s.sets=[...s.sets,...incoming.sets.filter(x=>!s.sets.some(y=>y.id===x.id))];s.budgets={...s.budgets,...incoming.budgets};if(m.backup.native){const n=m.backup.native;ingestNative(s,{files:[],nodes:Object.values(n.nodes||{}),runs:Object.values(n.pending||{}),saved:Object.values(n.saved||{}),prices:Object.values(n.prices||{}),menuPrices:Object.values(n.menuPrices||{}),batches:Object.values(n.batches||{}),modelShapes:n.modelShapes||[],accountPrices:Object.values(n.accountPrices||{})});}}
- else if(m.type==='undo'||m.type==='redo'){const from=m.type==='undo'?s.undo:s.redo,to=m.type==='undo'?s.redo:s.undo;if(from.length){to.push(undoSnapshot(s));Object.assign(s,from.pop());}}
- else if(m.type==='set'){s.sets.push({id:crypto.randomUUID(),name:text(m.name,60)||'Набор',files:m.files.filter(k=>s.files[k])});}
- else if(m.type==='budget'){const k=key(...m.files.sort());if(number(m.amount)===null)delete s.budgets[k];else s.budgets[k]=m.amount;}
+ else if(m.type==='undo'||m.type==='redo'){const from=m.type==='undo'?s.undo:s.redo,to=m.type==='undo'?s.redo:s.undo;if(from.length){to.push(undoSnapshot(s));if(to.length>20)to.splice(0,to.length-20);Object.assign(s,from.pop());}}
+ else if(m.type==='set'){if(!Array.isArray(m.files))throw Error('Ожидается список файлов');s.sets.push({id:crypto.randomUUID(),name:text(m.name,60)||'Набор',files:m.files.filter(k=>typeof k==='string'&&s.files[k])});}
+ else if(m.type==='budget'){if(!Array.isArray(m.files))throw Error('Ожидается список файлов');const k=key(...[...m.files].filter(x=>typeof x==='string').sort());if(number(m.amount)===null)delete s.budgets[k];else s.budgets[k]=m.amount;}
  else if(m.type==='bind'){
   const c=await context(m.tabId);if(!c||!s.files[m.fileKey])throw Error('Откройте файл Weavy в исходной вкладке');s.files[m.fileKey].url=c.url;await chrome.storage.session.set({['tab:'+m.tabId]:{...c,fileKey:m.fileKey}});
  }
@@ -79,7 +79,7 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
   const p=chrome.sidePanel.open({tabId:sender.tab.id});
   p.then(async()=>{const view=m.view==='settings'?'settings':'report';await chrome.storage.session.set({['view:'+sender.tab.id]:view});chrome.runtime.sendMessage({type:'view',tabId:sender.tab.id,view}).catch(()=>{});reply({ok:true});}).catch(e=>reply({error:e.message}));return true;
  }
- if(m.type==='pending'&&fromWeavy(sender)){chrome.storage.session.get('pending:'+sender.tab.id).then(async d=>{await chrome.storage.session.remove('pending:'+sender.tab.id);reply(d['pending:'+sender.tab.id]||null);});return true;}
+ if(m.type==='pending'&&fromWeavy(sender)){chrome.storage.session.get('pending:'+sender.tab.id).then(async d=>{await chrome.storage.session.remove('pending:'+sender.tab.id);reply(d['pending:'+sender.tab.id]||null);}).catch(e=>reply({error:e.message||'Ошибка сессии'}));return true;}
  if(m.type==='position'&&fromWeavy(sender)){queue=queue.then(async()=>{const s=await read();s.settings=cleanSettings({...s.settings,position:m.position});await write(s);reply({ok:true});}).catch(e=>reply({error:e.message}));return true;}
  if(['get','hello'].includes(m.type)&&chrome.runtime.getManifest)maybeRefreshFx();
  queue=queue.then(()=>route(m,sender)).then(reply).catch(e=>reply({error:e.message||'Ошибка хранилища'}));return true;
@@ -91,5 +91,5 @@ let fxPending=false,fxLastAttempt=0;
 function maybeRefreshFx(){
  if(fxPending||Date.now()-fxLastAttempt<6*3600000)return;
  fxPending=true;fxLastAttempt=Date.now();
- read().then(async s=>{if(s.settings.fxMode!=='auto')return;const q=await fetchCbrUsd();queue=queue.then(async()=>{const current=await read();if(current.settings.fxMode!=='auto')return;if(current.settings.rubPerUsd===q.rate&&current.settings.fxDate===q.date)return;current.settings={...current.settings,rubPerUsd:q.rate,fxDate:q.date,fxSource:q.source};await write(current);});await queue;}).catch(()=>{}).finally(()=>{fxPending=false;});
+ read().then(async s=>{if(s.settings.fxMode!=='auto')return;const q=await fetchCbrUsd();queue=queue.then(async()=>{const current=await read();if(current.settings.fxMode!=='auto')return;if(current.settings.rubPerUsd===q.rate&&current.settings.fxDate===q.date)return;current.settings={...current.settings,rubPerUsd:q.rate,fxDate:q.date,fxSource:q.source};await write(current);}).catch(()=>{});await queue;}).catch(()=>{}).finally(()=>{fxPending=false;});
 }

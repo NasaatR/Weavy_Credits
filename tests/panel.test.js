@@ -150,3 +150,13 @@ test('Any LLM models are searchable in the catalogue and their missing tariffs a
  await click('Тарифы моделей');const source=document.querySelector('[aria-label="Источник тарифа"]');source.value='llm';source.onchange();const search=document.querySelector('[name=catalogBrowse]');for(const query of ['Any LLM','AnyLLM']){search.value=query;search.oninput();assert.ok(document.querySelectorAll('.catalog-item').length>0);}search.value='anthropic/claude-opus-5';search.oninput();const row=document.querySelector('.catalog-item');assert.match(row.querySelector('h3').textContent,/Claude Opus 5/);assert.equal(row.querySelector('.catalog-price').textContent,'Цена не получена');
  [...row.querySelectorAll('button')].find(b=>b.textContent==='✏️ Изменить').click();await tick();assert.equal(document.querySelector('[name=unit]').value,'run');assert.equal(document.querySelector('[name=rate]').value,'');document.querySelector('#rateDialog').close();
 });
+test('catalog price sorting keeps priced models ahead of unknown-price models in both directions',async()=>{
+ await click('Тарифы моделей');
+ const source=document.querySelector('[aria-label="Источник тарифа"]');source.value='all';source.onchange();
+ const search=document.querySelector('[name=catalogBrowse]');search.value='';search.oninput();
+ const sort=document.querySelector('[aria-label="Сортировка"]');
+ sort.value='price-desc';sort.onchange();
+ assert.notEqual(document.querySelector('.catalog-item .catalog-price').textContent,'Цена не получена');
+ sort.value='price';sort.onchange();
+ assert.notEqual(document.querySelector('.catalog-item .catalog-price').textContent,'Цена не получена');
+});

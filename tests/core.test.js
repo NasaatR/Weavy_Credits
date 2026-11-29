@@ -38,3 +38,9 @@ test('file totals are isolated after navigation; no fallback previous selection'
 test('LLM input and output tokens are additive components, not competing tariffs',()=>{const t=rate({unit:'inputTokens',rate:2,divisor:1000,components:[{unit:'outputTokens',rate:5,divisor:1000}]});assert.equal(cost(run({parameters:{inputTokens:2000,outputTokens:3000}}),[t]).credits,19);assert.equal(cost(run({parameters:{inputTokens:2000}}),[t]).kind,'unknown');});
 test('per-second pricing multiplies batch count only when explicitly configured',()=>{assert.equal(cost(run(),[rate({multiplyBy:'resultCount'})]).credits,300);assert.equal(cost(run({resultCount:null}),[rate({multiplyBy:'resultCount'})]).kind,'unknown');});
 test('equal timestamps cannot regress terminal status to running',()=>{assert.equal(mergeRun(run(),run({status:'running'})).status,'completed');});
+test('backup validation drops prototype-polluting budget keys',()=>{
+ const backup={...initial(),budgets:JSON.parse('{"__proto__":99,"[\\"w\\",\\"f\\"]":50}')};
+ const restored=validateBackup(backup);
+ assert.equal(Object.prototype.hasOwnProperty.call(restored.budgets,'__proto__'),false);
+ assert.equal(restored.budgets['["w","f"]'],50);
+});

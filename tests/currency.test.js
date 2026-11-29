@@ -38,4 +38,5 @@ test('observed workspace conversion wins in auto mode; mixed workspace prices re
  assert.equal(effectiveMoneySettings(s,['a','missing'],prices).usdPer10k,null);
  assert.match(effectiveMoneySettings(s,['missing'],prices).creditSource,/по умолчанию/);
  assert.equal(effectiveMoneySettings({...s,creditPlan:'custom',usdPer10k:70},['a'],prices).usdPer10k,70);
+ assert.equal(effectiveMoneySettings(s,['free-ws'],{'free-ws':{planType:'free'}}).usdPer10k,null);
 });
