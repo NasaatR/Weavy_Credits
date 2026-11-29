@@ -2,59 +2,53 @@
 
 [Русская документация](README.ru.md)
 
-Chrome Manifest V3 extension for estimating credit usage from saved Weavy generations. Confirmed transactions and estimates remain distinct in the audit. The main UI shows one approximate total, using the midpoint of each price range; unknown costs stay explicitly uncounted. The current interface is in Russian.
+Chrome Manifest V3 extension for estimating credit usage from saved Weavy (`app.weavy.ai`) generations. Confirmed debits/refunds and catalog estimates stay strictly separated in the audit; the main UI displays one midpoint estimate while unpriced runs remain explicitly uncounted. The extension UI is in Russian.
 
 ## Download and install
 
-Version **1.8.0**, Chrome **116+**. [Download the ready-to-load ZIP](https://github.com/NasaatR/Weavy_Credits/raw/refs/heads/main/downloads/WEAVY-CREDITS-1.8.0.zip). The archive contains **`WEAVY-CREDITS-1.8.0/extension/`**. It is a versioned download stored in this repository, not a signed Chrome Web Store package. No build tools are needed to install it. The ZIP contains only runtime resources, installation notes, provenance notices and integrity hashes.
+Version **1.9.0**, Chrome **116+**. [Download the ready-to-load ZIP](https://github.com/NasaatR/Weavy_Credits/raw/refs/heads/main/downloads/WEAVY-CREDITS-1.9.0.zip). The archive contains **`WEAVY-CREDITS-1.9.0/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (not a signed Chrome Web Store package; no build tools required to install).
 
 1. Extract the archive completely.
-2. Open `chrome://extensions`, enable Developer mode and choose **Load unpacked**.
-3. Select the extracted **`extension`** directory, then reload an existing `https://app.weavy.ai/` project and open its saved history.
-4. Open the extension report. An unknown model has a searchable field directly below the total. Selecting a model saves immediately for equivalent names across saved files and future generations. The field states its scope; a generation-specific exception remains possible in the run list.
+2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
+3. Select the extracted **`extension`** directory, reload an open `https://app.weavy.ai/` project, and open its saved history.
+4. Open the extension side panel. Unpriced models expose an inline searchable picker directly under the total; selecting a model applies immediately for equivalent names or as a node/run exception.
 
-For example, `Seedream V5.0 Edit` resolves to the catalog's `Seedream V5 Edit`. A different minor version or conflicting historical evidence requires an explicit choice. Similar candidates appear first without being silently saved.
+**Updating:** back up data in Settings, replace all files in the existing **`extension`** directory, click **Reload** in `chrome://extensions`, and reload open Weavy tabs. Keep the installed extension directory to preserve local history.
 
-**Updating:** export a backup in Settings, replace all files in the existing extension directory and click Reload in `chrome://extensions`. Keep the installed extension and its original directory to retain local history. Reload project tabs to capture previously missing fields. A new paid generation is unnecessary. Uninstalling removes extension-local data; keep a backup first.
+## Key features in 1.9.0
 
-## What changed in 1.8.0
+- **Strict `R=G=B` monochrome & semantic controls:** Pure neutral gray surfaces across dark and light modes (`#141414` / `#1e1e1e` / `#2b2b2b` and `#f4f4f4` / `#ffffff`) with theme-matched `color-scheme` and overlays. Replaced mismatched dropdowns/checkboxes with radio cards (`creditPlan`), segmented controls (`fxMode`, `accentMode`), and `role="switch"` toggles.
+- **Sliders, unbounded exact inputs & double-click reset:** Every visual dimension (`fontSize`, `panelScale`, `budgetAlertPercent`, dock radii/blur/shadow/border, page pattern) pairs a range slider with an exact numeric field that accepts valid values outside the slider rail without clamping. Double-clicking any slider thumb/track (or pressing `↺`) resets it to default while double-clicking inside the numeric input preserves text selection.
+- **Compact themed color editor:** Clickable swatch + editable `HEX`/`RGB`/`HSL` input + reset button, expanding into a theme-matched neutral monochrome popover picker with `R=G=B` swatches, HSL sliders, and `Escape` focus return.
+- **Pre-flight cost estimator & budget alerts:** Collapse-ready **Калькулятор сметы до запуска** in *Тарифы моделей* plans multi-step generation batches in credits/USD/RUB without mixing into history; Report Hero shows a live budget progress bar and configurable alert threshold (`budgetAlertPercent`, default `80%`, reflected in the Weavy floating dock).
 
-- Any LLM: 360 text model identities, including Claude Opus 5, plus models observed in your Weavy data. A text-model filter, provider-ID search and explicit missing-tariff labels make them selectable. The external model directory does not assert Weavy availability or credit prices. Existing manual corrections remain in effect.
-- Typed LLM selections and explicit token-usage counters are recognized. Token tariffs use actual counters; missing counters and Weavy prices stay unknown. Current price quotes are shown as hints, not silently applied to old generations.
-- Stable floating panel: existing controls update in place, same-page refresh keeps context, drag updates use one animation frame and pointer capture, and position is saved once on release. Background updates are deferred during a drag.
-- Menus render up to 80 options, while searching the full inventory. Similarity features are cached. Diagnostics retain up to 4,000 observed price rows and diverse node schemas.
-- Distribution follows the manifest/module resource graph, includes per-file integrity hashes and refuses to overwrite a committed version ZIP with different bytes. Source and audit scripts remain in the repository.
+## Settings snapshot & shortcuts
+
+- **One-click Copy & Paste / Promote:** Copy portable, allowlisted JSON (`schemaVersion: 1`, `product: "weavy-credits"`, active units, `pending` vs `saved` state — zero secrets, paths, or project data) with selectable fallback if clipboard access is blocked; paste/import snapshots with live diff preview, save custom presets, or promote a snapshot to personal defaults (`Мои по умолчанию`).
+- **Keyboard shortcuts:** `1`–`4` (or `Alt+1`–`Alt+4`) switch views (*Отчёт*, *Тарифы моделей*, *Настройки*, *Данные*); `/` focuses search; `Escape` closes active menus/popovers/dialogs.
 
 ## Package validation and Defender
 
-`node scripts/audit-runtime.mjs` checks local resources, CSP, permissions and dynamic execution patterns. This is a static guard, not an antivirus verdict. The Windows CI job updates Microsoft Defender signatures and scans the distributed ZIP and extracted files, recording the archive hash, engine/signature versions and results. A scan error or unavailable scanner is a failure, never a clean verdict; view the actual [Actions result](https://github.com/NasaatR/Weavy_Credits/actions).
-
-A verdict applies to the scanned bytes and engine/signature versions. Incorrect classifications can be submitted to [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission) as a software developer; Microsoft makes the final determination. Nothing in this extension changes Windows Security settings.
+`node scripts/audit-runtime.mjs` verifies local imports, CSP (`script-src 'self'; object-src 'none'`), minimal permissions (`sidePanel`, `storage`), host restrictions (`app.weavy.ai`, `www.cbr.ru`), and absence of dynamic execution. The Windows CI job updates Microsoft Defender signatures and scans both the distributed ZIP and extracted runtime files, publishing SHA-256 and scan output in [GitHub Actions](https://github.com/NasaatR/Weavy_Credits/actions).
 
 ## Accuracy, permissions and data
 
-The extension reads the available saved history of opened projects, including older outputs. Missing prices remain unknown. Parameter-dependent bounds are retained in the audit; the main UI shows their midpoint as an approximation. Catalog prices are estimates, not proof of account charges or a complete lifetime total. Current node settings do not replace historical parameters. See [pricing sources and limitations](docs/PRICING-RESEARCH.md).
+The extension observes available saved history and `nodeRuns` on `https://app.weavy.ai/`, plus optional USD/RUB exchange-rate refreshes from `https://www.cbr.ru/`. No external backend or analytics exist. Midpoint catalog estimates are approximations, never proof of account charges; see [pricing sources and limitations](docs/PRICING-RESEARCH.md) and [data format](docs/DATA-FORMAT.md).
 
-`sidePanel` opens the report; `storage` holds local history/settings. Host access is limited to `app.weavy.ai` for observation and `www.cbr.ru` for the optional exchange-rate refresh. There is no analytics service or backend. Backups and raw exports can contain project data; inspect them before sharing. The calculation audit replaces identifiers and omits prompts/media/project titles.
+## Development and verified checks
 
-**Verification:** 252 extension tests and 10 reference test files on synthetic data. Browser layout and authenticated Weavy billing have not been verified in this environment. The cloud browser cannot reach the local preview server. Full scope and commands: [testing](docs/TESTING.md).
-
-## Development
-
-Node.js 24+, npm. Generated bundles are committed so installation does not depend on npm. Python 3.9+ is used by packaging tests and archive creation.
+Requires Node.js 24+, npm, and Python 3.9+ (for packaging).
 
 ```sh
 npm ci
-npm run build
+npm run build        # or: python build.py
+node scripts/audit-runtime.mjs
 npm test
 npm run test:reference
-npm run preview
+npm run preview      # synthetic UI server at http://127.0.0.1:18765 (?width=320&theme=light&font=22)
+npm run package      # deterministic ZIP in downloads/
 ```
 
-Preview serves synthetic data at `http://localhost:18765`. It exercises the real UI with a mock extension API; it does not observe Weavy or persist production history. Optional query parameters: `?width=320`, `?font=22` and `?theme=light`.
+**Verified checks (1.9.0):** `npm run build` / `python build.py`, `node scripts/audit-runtime.mjs` (26 JS files), `npm test` (270 synthetic extension/DOM tests), `npm run test:reference` (10 reference analyzer test files), `npm run package` + `SHA256SUMS`, and live headless Chrome CDP inspection at `420×760` dark and `320×600` light (`scrollWidth <= clientWidth`, `R=G=B` computed colors, zero console errors, real mouse double-click slider reset, popover bounds/Escape, and snapshot validation). Authenticated live Weavy billing remains outside local synthetic verification. See [testing notes](docs/TESTING.md) and [project guidance](AGENTS.md).
 
-Edit `content-source.js` / `observer-source.js`, then rebuild. `package.json` is the application version source. To rebuild the ready-to-load ZIP, run `npm run package` (Python 3 required only for packaging). Run `node scripts/build-catalog.mjs` only when intentionally updating the saved catalog inputs and review the resulting prices/sources. [Data format](docs/DATA-FORMAT.md) · [project guidance](AGENTS.md).
-
-For bugs, use [Issues](https://github.com/NasaatR/Weavy_Credits/issues) with the version, Chrome version, reproduction and a reviewed calculation audit. Do not post credentials, private projects or raw billing exports.
-
-Maintained by [NasaatR](https://github.com/NasaatR). Made by Nasaat. Provided analyzer/reference components retain their provenance; no blanket license or ownership claim is added. See [component and license notes](THIRD_PARTY_NOTICES.md).
+Maintained by [NasaatR](https://github.com/NasaatR). Made by Nasaat. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

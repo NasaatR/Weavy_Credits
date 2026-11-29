@@ -12,7 +12,7 @@ const state=initial(),messages=[],listeners=[],context={fileKey:'["w","f"]',url:
 addRuns(state,[{workspaceId:'w',fileId:'f',runId:'r1',nodeId:'n1',fileName:'TEST file',nodeName:'Known node',model:'Known',status:'completed',createdAt:'2026-09-20T00:00:00Z',events:[{id:'tx1',kind:'debit',credits:100}]},{workspaceId:'w',fileId:'f',runId:'r2',nodeId:'n2',nodeName:'Unknown node',model:'Unknown',status:'completed',createdAt:'2026-09-20T00:00:00Z'},{workspaceId:'w',fileId:'f',runId:'r3',nodeId:'n3',model:'Estimated',status:'completed',createdAt:'2026-09-20T00:00:00Z'}]);
 state.rates=[cleanRate({id:'t',model:'Estimated',unit:'run',rate:50,validFrom:'2026-01-01T00:00:00Z',source:'TEST ONLY',checkedAt:'2026-09-22T00:00:00Z'})];
 let copied='';Object.defineProperty(globalThis,'navigator',{value:{clipboard:{writeText:async t=>{copied=t;}}},configurable:true});
-globalThis.chrome={runtime:{sendMessage:async m=>{messages.push(m);if(m.type==='get')return {state:structuredClone(state),context,bytes:1234};if(m.type==='settings')state.settings=cleanSettings({...state.settings,...m.settings});if(m.type==='mapping')state.mappings[m.model]=m.target;if(m.type==='assignModel'){const k=modelAssignmentKey(state.runs[m.key],m.scope);if(m.target)state.modelAssignments[k]=m.target;else delete state.modelAssignments[k];}if(m.type==='find')return {found:false,message:'Not rendered'};return {ok:true};},onMessage:{addListener:f=>listeners.push(f)}},storage:{session:{get:async()=>({})}},tabs:{query:async()=>[{id:5}]}};
+globalThis.chrome={runtime:{sendMessage:async m=>{messages.push(m);if(m.type==='get')return {state:structuredClone(state),context,bytes:1234};if(m.type==='settings')state.settings=cleanSettings({...state.settings,...m.settings});if(m.type==='mapping')state.mappings[m.model]=m.target;if(m.type==='budget'){const k=JSON.stringify([...m.files].sort());if(m.amount==null)delete state.budgets[k];else state.budgets[k]=m.amount;}if(m.type==='assignModel'){const k=modelAssignmentKey(state.runs[m.key],m.scope);if(m.target)state.modelAssignments[k]=m.target;else delete state.modelAssignments[k];}if(m.type==='find')return {found:false,message:'Not rendered'};return {ok:true};},onMessage:{addListener:f=>listeners.push(f)}},storage:{session:{get:async()=>({})}},tabs:{query:async()=>[{id:5}]}};
 const nativeTimeout=globalThis.setTimeout;globalThis.setTimeout=(fn,ms,...rest)=>{const t=nativeTimeout(fn,ms,...rest);if(ms>=1000)t.unref();return t;};
 await import('../extension/panel.js');
 const tick=()=>new Promise(r=>nativeTimeout(r,5));await tick();
@@ -55,10 +55,10 @@ test('catalog contains built-in models, supports search and applies the chosen m
  await click('Использовать тарифы этой модели');assert.equal(state.mappings['V5.0 Pro'],'GPT Image 1 Edit');
 });
 test('manual edits switch currency presets and show automatic FX controls',async()=>{
- await click('Настройки');const plan=document.querySelector('[name=creditPlan]'),usd=document.querySelector('[name=usdPer10k]'),rub=document.querySelector('[name=rubPerUsd]');
- plan.value='starter';plan.onchange();assert.equal(usd.value,'100');
- usd.value='72';usd.oninput();assert.equal(plan.value,'custom');
- rub.value='91';rub.oninput();assert.equal(document.querySelector('[name=fxMode]').value,'manual');
+ await click('Настройки');const starterRadio=document.querySelector('[name=creditPlan][value=starter]'),usd=document.querySelector('[name=usdPer10k]'),rub=document.querySelector('[name=rubPerUsd]');
+ starterRadio.checked=true;starterRadio.dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(usd.value,'100');
+ usd.value='72';usd.oninput();assert.equal(document.querySelector('[name=creditPlan]:checked').value,'custom');
+ rub.value='91';rub.oninput();assert.equal(document.querySelector('[name=fxMode]:checked').value,'manual');
  assert.ok(button('Обновить курс ЦБ'));
 });
 test('range records are visible as uncertain and excluded from the resolved progress bar',async()=>{
@@ -76,8 +76,8 @@ test('run report exposes the model and tariff evidence without requiring raw JSO
 });
 test('report has no dedicated money tariff button and package conversion stays in settings',async()=>{
  await click('Отчёт');assert.equal(document.querySelector('#quick-plan'),null);assert.equal(document.querySelector('.plan-card'),null);assert.equal(button('Изменить тариф'),undefined);await click('Настройки');
- const price=document.querySelector('[name=packagePrice]'),credits=document.querySelector('[name=packageCredits]'),plan=document.querySelector('[name=creditPlan]');
- plan.value='custom';plan.onchange();price.value='25';credits.value='2500';credits.oninput();
+ const price=document.querySelector('[name=packagePrice]'),credits=document.querySelector('[name=packageCredits]'),customRadio=document.querySelector('[name=creditPlan][value=custom]');
+ customRadio.checked=true;customRadio.dispatchEvent(new window.Event('change',{bubbles:true}));price.value='25';credits.value='2500';credits.oninput();
  assert.equal(document.querySelector('[name=usdPer10k]').value,'100');
  assert.ok(document.querySelector('.money-result').textContent.includes('10 USD'));
 });
@@ -159,4 +159,28 @@ test('catalog price sorting keeps priced models ahead of unknown-price models in
  assert.notEqual(document.querySelector('.catalog-item .catalog-price').textContent,'Цена не получена');
  sort.value='price';sort.onchange();
  assert.notEqual(document.querySelector('.catalog-item .catalog-price').textContent,'Цена не получена');
+});
+test('settings expose paired sliders with double-click reset, switches, color popover, and copy/paste snapshot',async()=>{
+ await click('Настройки');
+ const fontNum=document.querySelector('[name=fontSize]'),fontSlider=document.querySelector('[name=fontSize_slider]');
+ assert.ok(fontNum&&fontSlider);
+ fontNum.value='28';fontNum.dispatchEvent(new window.Event('input',{bubbles:true}));fontNum.dispatchEvent(new window.Event('change',{bubbles:true}));
+ await tick();assert.equal(state.settings.fontSize,28);assert.equal(fontSlider.max,'28');
+ fontNum.dispatchEvent(new window.Event('dblclick',{bubbles:true}));assert.equal(state.settings.fontSize,28);
+ fontSlider.dispatchEvent(new window.Event('dblclick',{bubbles:true}));await tick();assert.equal(state.settings.fontSize,14);assert.equal(fontSlider.max,'22');
+ assert.equal(document.querySelector('[name=dock]').getAttribute('role'),'switch');
+ assert.ok(document.querySelector('.color-control .color-swatch'));
+ await click('Копировать настройки');const snap=JSON.parse(copied);assert.equal(snap.schemaVersion,1);assert.equal(snap.general.fontSize,14);
+});
+test('pre-flight estimator calculates batch cost and budget meter reflects threshold alerts',async()=>{
+ await click('Тарифы моделей');
+ const search=document.querySelector('[name=catalogBrowse]');search.value='Recraft V3';search.oninput();
+ await click('В смету');
+ const countNum=document.querySelector('[name=estimatorCount]');countNum.value='6';countNum.dispatchEvent(new window.Event('input',{bubbles:true}));
+ assert.ok(document.querySelector('.estimator-card .money-result').textContent.includes('30'));
+ await click('+ В смету');assert.ok(document.querySelector('.estimator-plan-list').textContent.includes('Итого по смете: 30'));
+ state.runs={};addRuns(state,[{workspaceId:'w',fileId:'f',runId:'b1',nodeId:'n1',model:'Recraft V3',status:'completed',resultCount:1,events:[{id:'txb',kind:'debit',credits:90}]}]);
+ await click('Данные');await click('Обновить');await click('Отчёт');
+ const budgetInput=document.querySelector('[name=budget]');budgetInput.value='100';await click('Сохранить бюджет');
+ const meter=document.querySelector('.budget');assert.ok(meter.classList.contains('is-warn'));assert.ok(meter.textContent.includes('90%'));
 });

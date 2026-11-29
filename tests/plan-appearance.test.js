@@ -27,7 +27,8 @@ test('appearance normalization preserves meaningful zeros and separates page fro
  const s=cleanSettings({...initial().settings,appearance:{...APPEARANCE.defaults,borderRadius:0,dockBlur:0,dockShadow:0,dockBorderWidth:0,settingsPatternOpacity:0}});
  for(const key of ['borderRadius','dockBlur','dockShadow','dockBorderWidth','settingsPatternOpacity'])assert.equal(s.appearance[key],0);
  assert.equal(s.appearance.settingsBgColor,'#1e1e1e');assert.equal(APPEARANCE.normalize({...s.appearance,bgColor:'#123456'}).settingsBgColor,'#1e1e1e');
- assert.equal(APPEARANCE.normalize({borderRadius:99}).borderRadius,24);
+ assert.equal(APPEARANCE.normalize({borderRadius:99}).borderRadius,99);
+ assert.equal(APPEARANCE.normalize({borderRadius:5000}).borderRadius,1000);
 });
 test('appearance migration keeps the previous accent and manual currency settings',()=>{
  const s=initial();delete s.settings.appearance;s.settings.accent='#C9F28B';s.settings.creditPlan='custom';s.settings.usdPer10k=79;

@@ -1,38 +1,406 @@
 import {APPEARANCE} from './appearance.js';
-export function applyPageAppearance(settings){
- const a=APPEARANCE.normalize(settings.appearance),root=document.documentElement;
- const fg=APPEARANCE.foreground(a.settingsPanelColor),bgFg=APPEARANCE.foreground(a.settingsBgColor);
- const tokens={'--bg':a.settingsBgColor,'--surface':a.settingsPanelColor,'--surface2':`color-mix(in srgb, ${fg} 7%, ${a.settingsPanelColor})`,'--text':fg,'--muted':fg+'a6','--border':fg+'24','--accent':a.settingsAccentColor,'--accent-text':APPEARANCE.foreground(a.settingsAccentColor),'--pattern':a.settingsPatternEnabled?`rgba(${APPEARANCE.rgb(bgFg).join(',')},${a.settingsPatternOpacity/100})`:'transparent','--pattern-step':a.settingsPatternSpacing+'px'};
- for(const [k,v]of Object.entries(tokens))root.style.setProperty(k,v);
- document.body.classList.toggle('light',fg!=='#ffffff');
- root.style.setProperty('--font',(settings.fontSize||14)+'px');
+import {sliderWithInput, segmentedControl, switchControl, colorControl} from './controls.js';
+import {copySettingsControl, openSettingsSnapshotDialog, promoteToUserDefaults} from './settings-snapshot.js';
+
+export function applyPageAppearance(settings) {
+  const a = APPEARANCE.normalize(settings.appearance);
+  const root = document.documentElement;
+  const fg = APPEARANCE.foreground(a.settingsPanelColor);
+  const bgFg = APPEARANCE.foreground(a.settingsBgColor);
+  const isLight = fg !== '#ffffff';
+
+  const tokens = {
+    '--bg': a.settingsBgColor,
+    '--surface': a.settingsPanelColor,
+    '--surface2': `color-mix(in srgb, ${fg} 7%, ${a.settingsPanelColor})`,
+    '--text': fg,
+    '--muted': fg + 'a6',
+    '--border': fg + '24',
+    '--border-interactive': `color-mix(in srgb, ${fg} 38%, ${a.settingsPanelColor})`,
+    '--accent': a.settingsAccentColor,
+    '--accent-text': APPEARANCE.foreground(a.settingsAccentColor),
+    '--pattern': a.settingsPatternEnabled
+      ? `rgba(${APPEARANCE.rgb(bgFg).join(',')},${a.settingsPatternOpacity / 100})`
+      : 'transparent',
+    '--pattern-step': a.settingsPatternSpacing + 'px'
+  };
+
+  for (const [k, v] of Object.entries(tokens)) root.style.setProperty(k, v);
+  root.classList.toggle('light', isLight);
+  root.style.colorScheme = isLight ? 'light' : 'dark';
+  if (document.body) document.body.classList.toggle('light', isLight);
+  root.style.setProperty('--font', (settings.fontSize || 14) + 'px');
 }
-export function appearanceSections(settings,{el,btn,field,input,actions,save}){
- let value=APPEARANCE.snapshot(settings.appearance),timer,busy=false,pending=false;
- const status=el('p',{class:'appearance-status',role:'status'},'Изменения сохраняются автоматически');
- const preview=el('div',{id:'dock-preview-box'},el('span',{class:'value'},'≈ 124 кр.'),...['📊','⚙️'].map((s,i)=>el('button',{type:'button','data-wcr-role':i===0?'primary':'action','aria-label':['Отчёт','Настройки'][i]},el('span',{class:'wcr-glyph'},s))));
- const controls=new Map();
- const paint=()=>{APPEARANCE.apply(preview,value);applyPageAppearance({...settings,appearance:value});for(const [k,c]of controls){if(c.input.type==='checkbox')c.input.checked=value[k];else c.input.value=value[k];if(c.output)c.output.textContent=c.format(value[k]);}};
- const persist=async()=>{
-  if(busy){pending=true;return;}busy=true;pending=false;status.dataset.state='saving';status.textContent='Сохранение…';const snapshot=APPEARANCE.snapshot(value);
-  try{await save(snapshot);status.dataset.state='ok';status.textContent='✓ Сохранено';}catch(e){status.dataset.state='error';status.textContent='Не сохранено: '+e.message;}
-  finally{busy=false;if(pending)persist();if(preview.isConnected)paint();}
- };
- const change=(key,v)=>{value=APPEARANCE.snapshot({...value,[key]:v});paint();status.dataset.state='dirty';status.textContent='Есть изменения…';clearTimeout(timer);timer=setTimeout(persist,140);};
- const color=(key,label)=>{const i=input(key,value[key],'color');const code=el('code',{},value[key]);i.oninput=()=>change(key,i.value);controls.set(key,{input:i,output:code,format:v=>v});return field(label,el('div',{class:'color-row'},i,code));};
- const range=(key,label,min,max,unit='px',step=1,format=v=>v+' '+unit)=>{const i=input(key,value[key],'range',{min,max,step}),o=el('output',{},format(value[key]));i.oninput=()=>change(key,Number(i.value));controls.set(key,{input:i,output:o,format});return field(label,el('div',{class:'range-row'},i,o));};
- const select=(key,label,options)=>{const i=el('select',{name:key},...options.map(([v,t])=>el('option',{value:v},t)));i.value=value[key];i.onchange=()=>change(key,key==='dockButtonSize'?Number(i.value):i.value);controls.set(key,{input:i});return field(label,i);};
- const dockKeys=APPEARANCE.keys.filter(k=>!k.startsWith('settings')),pageKeys=APPEARANCE.keys.filter(k=>k.startsWith('settings'));
- const reset=keys=>{for(const key of keys)value[key]=APPEARANCE.defaults[key];paint();persist();};
- const presets=el('select',{'aria-label':'Пресет оформления'},el('option',{value:''},'Выбрать оформление…'),...APPEARANCE.presets.map(p=>el('option',{value:p.id},p.name)));
- presets.onchange=()=>{const p=APPEARANCE.presets.find(p=>p.id===presets.value);if(p){value={...p.values};paint();persist();}};
- const dock=el('section',{class:'card section',id:'dock-appearance'},el('h2',{},'🎨 Оформление панели'),el('p',{class:'small muted'},'Внешний вид панели внутри Weavy. Все изменения видны сразу.'),el('div',{class:'preset-row'},presets,btn('Сбросить док',()=>reset(dockKeys))),el('div',{class:'preview-stage'},preview),el('p',{class:'preview-caption'},'Предпросмотр панели'),
-  el('div',{class:'appearance-grid'},color('accentColor','Акцент дока'),color('bgColor','Фон дока'),range('borderRadius','Радиус углов',0,24),select('dockButtonSize','Размер кнопок',[[30,'30 px · компактный'],[36,'36 px · обычный'],[42,'42 px · крупный']]),range('dockOpacity','Непрозрачность фона',0,100,'%'),range('dockBlur','Размытие за доком',0,24),select('accentMode','Акцент главной кнопки',[['minimal','Minimal · контур'],['normal','Normal · заливка'],['strong','Strong · все кнопки']])) ,
-  el('p',{class:'small muted'},'При непрозрачности 100% размытие скрыто фоном. Текст и кнопки всегда непрозрачны.'),
-  el('details',{},el('summary',{},'🌘 Тень и обводка'),el('div',{class:'appearance-grid'},range('dockShadow','Сила тени',0,48,'%',1,v=>Math.round(v/48*100)+'%'),range('dockShadowSoftness','Мягкость тени',0,80),range('dockShadowDirection','Направление',0,360,'°'),range('dockShadowDistance','Смещение',0,40,'px',.25),range('dockBorderWidth','Толщина обводки',0,6,'px',.5),color('dockBorderColor','Цвет обводки'),range('dockBorderOpacity','Непрозрачность обводки',0,100,'%'))),status);
- const toggle=el('input',{type:'checkbox',checked:value.settingsPatternEnabled});toggle.onchange=()=>change('settingsPatternEnabled',toggle.checked);controls.set('settingsPatternEnabled',{input:toggle});
- const page=el('section',{class:'card section',id:'page-appearance'},el('h2',{},'🖥️ Оформление страницы'),el('p',{class:'small muted'},'Фон, карточки и элементы этой страницы настраиваются отдельно от дока.'),
-  el('div',{class:'appearance-grid'},color('settingsBgColor','Фон страницы'),color('settingsPanelColor','Карточки и верхняя панель'),color('settingsAccentColor','Акцент элементов'),range('settingsPatternSpacing','Расстояние между точками',8,64),range('settingsPatternOpacity','Контраст точек',0,30,'%')),
-  el('label',{class:'check'},toggle,'Показывать точки на фоне'),actions(btn('Сбросить страницу',()=>reset(pageKeys))));
- paint();return [dock,page];
+
+export function appearanceSections(
+  settings,
+  { el, btn, actions, save, saveSettings, download }
+) {
+  let value = APPEARANCE.snapshot(settings.appearance);
+  let customPresets = APPEARANCE.sanitizePresets(settings.customPresets);
+  let timer = null;
+  let busy = false;
+  let pending = false;
+  let saveSeq = 0;
+  let dirty = false;
+
+  const status = el(
+    'p',
+    { class: 'appearance-status', role: 'status', 'aria-live': 'polite' },
+    'Двойной клик по любому ползунку сбрасывает параметр к стандарту.'
+  );
+
+  const preview = el(
+    'div',
+    { id: 'dock-preview-box' },
+    el('span', { class: 'value' }, '≈ 124 кр.'),
+    ...['📊', '⚙️'].map((s, i) =>
+      el(
+        'button',
+        { type: 'button', 'data-wcr-role': i === 0 ? 'primary' : 'action', 'aria-label': ['Отчёт', 'Настройки'][i] },
+        el('span', { class: 'wcr-glyph' }, s)
+      )
+    )
+  );
+
+  const controls = new Map();
+
+  const currentTheme = () => {
+    const fg = APPEARANCE.foreground(value.settingsPanelColor);
+    return fg === '#ffffff' ? 'dark' : 'light';
+  };
+
+  const getDefaultFor = key => {
+    const promoted = settings.userDefaults?.appearance?.[key];
+    if (promoted !== undefined) return promoted;
+    if (['settingsBgColor', 'settingsPanelColor', 'settingsAccentColor'].includes(key)) {
+      return APPEARANCE.themeDefaults(settings.theme === 'light' ? 'light' : currentTheme())[key];
+    }
+    return APPEARANCE.defaults[key];
+  };
+
+  const presetWrap = el('div', { class: 'preset-pills', role: 'group', 'aria-label': 'Пресеты дока' });
+  const customBadge = el('span', { class: 'badge preset-custom-badge', hidden: true }, 'Изменён');
+
+  const syncPresetBar = () => {
+    const matched = APPEARANCE.detectPreset(value, customPresets, APPEARANCE.dockKeys);
+    customBadge.hidden = !!matched;
+    presetWrap.replaceChildren();
+
+    for (const p of APPEARANCE.presets) {
+      const active = matched?.id === p.id;
+      const b = el(
+        'button',
+        {
+          type: 'button',
+          class: 'preset-pill' + (active ? ' is-active' : ''),
+          'aria-pressed': String(active)
+        },
+        p.name
+      );
+      b.onclick = () => {
+        // Apply dock keys only so user's Light/Dark page theme stays untouched.
+        const next = { ...value };
+        for (const k of APPEARANCE.dockKeys) next[k] = p.values[k];
+        commitImmediate(next);
+      };
+      presetWrap.append(b);
+    }
+
+    for (const p of customPresets) {
+      const active = matched?.id === p.id;
+      const chip = el('span', { class: 'custom-preset-chip' });
+      const b = el(
+        'button',
+        {
+          type: 'button',
+          class: 'preset-pill' + (active ? ' is-active' : ''),
+          'aria-pressed': String(active)
+        },
+        p.name
+      );
+      b.onclick = () => commitImmediate({ ...value, ...p.values });
+      const del = el(
+        'button',
+        {
+          type: 'button',
+          class: 'preset-del-btn',
+          title: `Удалить пресет «${p.name}»`,
+          'aria-label': `Удалить пресет ${p.name}`
+        },
+        '×'
+      );
+      del.onclick = async () => {
+        customPresets = customPresets.filter(x => x.id !== p.id);
+        settings.customPresets = customPresets;
+        syncPresetBar();
+        if (saveSettings) await saveSettings({ customPresets });
+      };
+      chip.append(b, del);
+      presetWrap.append(chip);
+    }
+    presetWrap.append(customBadge);
+  };
+
+  const paint = () => {
+    APPEARANCE.apply(preview, value);
+    applyPageAppearance({ ...settings, appearance: value });
+    for (const [k, ctrl] of controls) {
+      ctrl.setValue?.(value[k], { skipTextIfFocused: true });
+      ctrl.setChecked?.(value[k]);
+    }
+    syncPresetBar();
+  };
+
+  const persist = async () => {
+    clearTimeout(timer);
+    if (busy) {
+      pending = true;
+      return;
+    }
+    busy = true;
+    pending = false;
+    const seq = ++saveSeq;
+    const snapshot = APPEARANCE.snapshot(value);
+    status.dataset.state = 'saving';
+    status.textContent = 'Сохранение…';
+    try {
+      await save(snapshot);
+      if (seq === saveSeq) {
+        dirty = false;
+        status.dataset.state = 'ok';
+        status.textContent = '✓ Сохранено';
+      }
+    } catch (e) {
+      if (seq === saveSeq) {
+        status.dataset.state = 'error';
+        status.textContent = 'Не сохранено: ' + e.message;
+      }
+    } finally {
+      busy = false;
+      if (pending) persist();
+    }
+  };
+
+  const previewChange = (key, v) => {
+    value = APPEARANCE.snapshot({ ...value, [key]: v });
+    dirty = true;
+    paint();
+    status.dataset.state = 'dirty';
+    status.textContent = 'Есть несохранённые изменения…';
+    clearTimeout(timer);
+    timer = setTimeout(persist, 260);
+  };
+
+  const commitImmediate = nextValues => {
+    clearTimeout(timer);
+    saveSeq++;
+    value = APPEARANCE.snapshot(nextValues);
+    dirty = true;
+    paint();
+    return persist();
+  };
+
+  const commitKey = (key, v) => commitImmediate({ ...value, [key]: v });
+
+  const slider = (key, label, unit = 'px', step = 1, extra = {}) => {
+    const [railMin, railMax] = APPEARANCE.rails[key];
+    const [min, max] = APPEARANCE.bounds[key];
+    const ctrl = sliderWithInput({
+      name: key,
+      label,
+      value: value[key],
+      getDefault: () => getDefaultFor(key),
+      railMin,
+      railMax,
+      min,
+      max,
+      step,
+      unit,
+      ...extra,
+      onPreview: raw => previewChange(key, raw),
+      onCommit: raw => commitKey(key, raw),
+      onReset: def => commitKey(key, def)
+    });
+    controls.set(key, ctrl);
+    return ctrl.el;
+  };
+
+  const color = (key, label) => {
+    const ctrl = colorControl({
+      name: key,
+      label,
+      value: value[key],
+      getDefault: () => getDefaultFor(key),
+      onPreview: hex => previewChange(key, hex),
+      onCommit: hex => commitKey(key, hex),
+      onReset: def => commitKey(key, def)
+    });
+    controls.set(key, ctrl);
+    return ctrl.el;
+  };
+
+  const accentModeCtrl = segmentedControl({
+    name: 'accentMode',
+    label: 'Акцент главной кнопки',
+    value: value.accentMode,
+    options: [
+      { value: 'minimal', label: 'Контур' },
+      { value: 'normal', label: 'Заливка' },
+      { value: 'strong', label: 'Все кнопки' }
+    ],
+    onChange: v => commitKey('accentMode', v)
+  });
+  controls.set('accentMode', accentModeCtrl);
+
+  const resetKeys = (subset, useFactory = false) => {
+    const next = { ...value };
+    for (const k of subset) {
+      if (useFactory) {
+        next[k] = ['settingsBgColor', 'settingsPanelColor', 'settingsAccentColor'].includes(k)
+          ? APPEARANCE.themeDefaults(settings.theme === 'light' ? 'light' : 'dark')[k]
+          : APPEARANCE.defaults[k];
+      } else {
+        next[k] = getDefaultFor(k);
+      }
+    }
+    return commitImmediate(next);
+  };
+
+  const copyApp = copySettingsControl({
+    label: 'Копировать оформление',
+    scope: 'appearance',
+    getSettings: () => ({ ...settings, appearance: value }),
+    getStatus: () => (dirty || busy ? 'pending' : 'saved'),
+    download
+  });
+
+  const pasteAppBtn = btn('Вставить / импорт', () => {
+    openSettingsSnapshotDialog({
+      currentSettings: { ...settings, appearance: value },
+      getStatus: () => (dirty || busy ? 'pending' : 'saved'),
+      download,
+      triggerBtn: pasteAppBtn,
+      onApply: async parsed => {
+        if (parsed.general && saveSettings) await saveSettings({ ...parsed.general, ...(parsed.appearance ? { appearance: parsed.appearance } : {}) });
+        else if (parsed.appearance) await commitImmediate(parsed.appearance);
+        if (parsed.appearance) {
+          value = APPEARANCE.snapshot(parsed.appearance);
+          paint();
+        }
+      },
+      onPromoteDefaults: async parsed => {
+        const userDefaults = promoteToUserDefaults({ ...settings, appearance: value }, parsed);
+        const patch = { userDefaults };
+        if (parsed.general) Object.assign(patch, parsed.general);
+        if (parsed.appearance) patch.appearance = parsed.appearance;
+        if (saveSettings) await saveSettings(patch);
+        settings.userDefaults = userDefaults;
+        if (parsed.appearance) await commitImmediate(parsed.appearance);
+      },
+      onSavePreset: async (name, app) => {
+        const nextPreset = { id: 'custom-' + crypto.randomUUID(), name, values: APPEARANCE.snapshot(app) };
+        customPresets = APPEARANCE.sanitizePresets([...customPresets, nextPreset]).slice(0, 20);
+        settings.customPresets = customPresets;
+        if (saveSettings) await saveSettings({ customPresets, appearance: app });
+        value = APPEARANCE.snapshot(app);
+        paint();
+      }
+    });
+  });
+
+  const savePresetBtn = btn('+ В пресеты', async () => {
+    const name = 'Мой стиль ' + (customPresets.length + 1);
+    const nextPreset = { id: 'custom-' + crypto.randomUUID(), name, values: APPEARANCE.snapshot(value) };
+    customPresets = APPEARANCE.sanitizePresets([...customPresets, nextPreset]).slice(0, 20);
+    settings.customPresets = customPresets;
+    syncPresetBar();
+    if (saveSettings) await saveSettings({ customPresets });
+    status.dataset.state = 'ok';
+    status.textContent = `✓ Пресет «${name}» сохранён`;
+  });
+
+  const dock = el(
+    'section',
+    { class: 'card section', id: 'dock-appearance' },
+    el('h2', {}, '🎨 Оформление панели'),
+    el('p', { class: 'small muted' }, 'Внешний вид плавающей панели внутри Weavy. Двойной клик по ползунку сбрасывает к стандарту; числовое поле принимает точные значения вне шкалы.'),
+    el('div', { class: 'preset-toolbar' }, presetWrap),
+    actions(
+      copyApp.button,
+      pasteAppBtn,
+      savePresetBtn,
+      btn('Сбросить док', () => resetKeys(APPEARANCE.dockKeys, false)),
+      ...(settings.userDefaults?.appearance ? [btn('Заводской док', () => resetKeys(APPEARANCE.dockKeys, true))] : [])
+    ),
+    copyApp.status,
+    el('div', { class: 'preview-stage' }, preview),
+    el('p', { class: 'preview-caption' }, 'Живой предпросмотр плавающей панели'),
+    el(
+      'div',
+      { class: 'appearance-grid' },
+      color('accentColor', 'Акцент дока'),
+      color('bgColor', 'Фон дока'),
+      slider('borderRadius', 'Радиус углов', 'px', 1),
+      slider('dockButtonSize', 'Размер кнопок', 'px', 1),
+      slider('dockOpacity', 'Непрозрачность фона', '%', 1),
+      slider('dockBlur', 'Размытие за доком', 'px', 1)
+    ),
+    accentModeCtrl.el,
+    el('p', { class: 'small muted' }, 'При непрозрачности 100% размытие скрыто фоном. Текст и кнопки остаются непрозрачными.'),
+    el(
+      'details',
+      {},
+      el('summary', {}, '🌘 Тень и обводка'),
+      el(
+        'div',
+        { class: 'appearance-grid' },
+        slider('dockShadow', 'Сила тени', '%', 1, {
+          toDisplay: v => Math.round(v / 48 * 100),
+          fromDisplay: d => +(d * 48 / 100).toFixed(2),
+          formatPrecision: 0
+        }),
+        slider('dockShadowSoftness', 'Мягкость тени', 'px', 1),
+        slider('dockShadowDirection', 'Направление тени', '°', 1),
+        slider('dockShadowDistance', 'Смещение тени', 'px', 0.25, { formatPrecision: 2 }),
+        slider('dockBorderWidth', 'Толщина обводки', 'px', 0.5, { formatPrecision: 2 }),
+        color('dockBorderColor', 'Цвет обводки'),
+        slider('dockBorderOpacity', 'Непрозрачность обводки', '%', 1)
+      )
+    ),
+    status
+  );
+
+  const patternSwitch = switchControl({
+    name: 'settingsPatternEnabled',
+    label: 'Показывать точки на фоне',
+    checked: value.settingsPatternEnabled,
+    hint: 'Фоновая сетка в панели и на предпросмотре',
+    onChange: checked => commitKey('settingsPatternEnabled', checked)
+  });
+  controls.set('settingsPatternEnabled', patternSwitch);
+
+  const page = el(
+    'section',
+    { class: 'card section', id: 'page-appearance' },
+    el('h2', {}, '🖥️ Оформление страницы'),
+    el('p', { class: 'small muted' }, 'Нейтральные R=G=B поверхности и акцент страницы настроек и отчёта.'),
+    el(
+      'div',
+      { class: 'appearance-grid' },
+      color('settingsBgColor', 'Фон страницы'),
+      color('settingsPanelColor', 'Карточки и верхняя панель'),
+      color('settingsAccentColor', 'Акцент элементов'),
+      slider('settingsPatternSpacing', 'Шаг точек фона', 'px', 1),
+      slider('settingsPatternOpacity', 'Контраст точек', '%', 1)
+    ),
+    patternSwitch.el,
+    actions(
+      btn('Сбросить страницу', () => resetKeys(APPEARANCE.pageKeys, false)),
+      ...(settings.userDefaults?.appearance ? [btn('Заводская страница', () => resetKeys(APPEARANCE.pageKeys, true))] : [])
+    )
+  );
+
+  paint();
+  return [dock, page];
 }

@@ -6,7 +6,7 @@ const params=new URLSearchParams(location.search);
 if(params.has('font'))state.settings.fontSize=Number(params.get('font'));
 if(params.get('theme')==='light'){
  state.settings.theme='light';
- Object.assign(state.settings.appearance,{settingsBgColor:'#f4f4f4',settingsPanelColor:'#ffffff',settingsAccentColor:'#16161d'});
+ Object.assign(state.settings.appearance,{settingsBgColor:'#f4f4f4',settingsPanelColor:'#ffffff',settingsAccentColor:'#141414'});
 }
 if(params.has('width'))document.documentElement.style.maxWidth=params.get('width')+'px';
 document.documentElement.style.margin='auto';

@@ -5,7 +5,7 @@
   align-items: center;
   gap: 6px;
   padding: 7px 11px;
-  background: var(--wcr-surface, #212126);
+  background: var(--wcr-surface, #1e1e1e);
   color: var(--wcr-on-bg, #fff);
   border: var(--wcr-border-width, 1px) solid var(--wcr-border-color, rgba(255, 255, 255, .14));
   border-radius: var(--wcr-radius, 9px);

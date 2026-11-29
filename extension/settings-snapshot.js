@@ -1,0 +1,477 @@
+import {VERSION} from './version.js';
+import {APPEARANCE} from './appearance.js';
+import {DEFAULTS, cleanUserDefaults, number, text} from './core.js';
+import {CREDIT_PLANS} from './currency.js';
+import {copyTextWithFallback} from './controls.js';
+
+export const SNAPSHOT_SCHEMA = 1;
+export const SNAPSHOT_PRODUCT = 'weavy-credits';
+
+export const SNAPSHOT_UNITS = Object.freeze({
+  fontSize: 'px',
+  panelScale: 'x',
+  budgetAlertPercent: '%',
+  usdPer10k: 'USD',
+  rubPerUsd: 'RUB',
+  borderRadius: 'px',
+  dockButtonSize: 'px',
+  dockOpacity: '%',
+  dockBlur: 'px',
+  dockShadow: 'scale(0..48)',
+  dockShadowSoftness: 'px',
+  dockShadowDirection: 'deg',
+  dockShadowDistance: 'px',
+  dockBorderWidth: 'px',
+  dockBorderOpacity: '%',
+  settingsPatternSpacing: 'px',
+  settingsPatternOpacity: '%'
+});
+
+const GENERAL_KEYS = Object.freeze([
+  'title', 'theme', 'fontSize', 'panelScale', 'budgetAlertPercent',
+  'creditPlan', 'usdPer10k', 'fxMode', 'rubPerUsd', 'fxDate',
+  'dock', 'showCredits', 'showUsd', 'showRub', 'autoFollow', 'showPreview'
+]);
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function buildSettingsSnapshot(settings = {}, { scope = 'all', status = 'saved' } = {}) {
+  const safeScope = scope === 'appearance' ? 'appearance' : 'all';
+  const safeStatus = status === 'pending' ? 'pending' : 'saved';
+  const appearance = APPEARANCE.snapshot(settings.appearance || APPEARANCE.defaults);
+
+  const snapshot = {
+    schemaVersion: SNAPSHOT_SCHEMA,
+    product: SNAPSHOT_PRODUCT,
+    version: VERSION,
+    scope: safeScope,
+    status: safeStatus,
+    exportedAt: new Date().toISOString(),
+    units: Object.fromEntries(
+      Object.entries(SNAPSHOT_UNITS).filter(([k]) => safeScope === 'all' || APPEARANCE.keys.includes(k))
+    )
+  };
+
+  if (safeScope === 'all') {
+    const general = {};
+    for (const k of GENERAL_KEYS) {
+      if (['autoFollow', 'dock', 'showCredits', 'showUsd', 'showRub', 'showPreview'].includes(k)) {
+        general[k] = typeof settings[k] === 'boolean' ? settings[k] : DEFAULTS[k];
+      } else if (k === 'theme') {
+        general[k] = settings[k] === 'light' ? 'light' : 'dark';
+      } else if (k === 'title') {
+        general[k] = text(settings[k], 48) || DEFAULTS.title;
+      } else if (k === 'fontSize') {
+        const n = number(settings[k]);
+        general[k] = n !== null ? Math.max(8, Math.min(72, n)) : DEFAULTS.fontSize;
+      } else if (k === 'panelScale') {
+        const n = number(settings[k]);
+        general[k] = n !== null ? Math.max(0.25, Math.min(4, n)) : DEFAULTS.panelScale;
+      } else if (k === 'budgetAlertPercent') {
+        const n = number(settings[k]);
+        general[k] = n !== null ? Math.max(1, Math.min(100, n)) : DEFAULTS.budgetAlertPercent;
+      } else if (k === 'creditPlan') {
+        general[k] = CREDIT_PLANS.some(p => p.id === settings[k]) ? settings[k] : 'custom';
+      } else if (k === 'fxMode') {
+        general[k] = settings[k] === 'auto' ? 'auto' : 'manual';
+      } else if (k === 'usdPer10k' || k === 'rubPerUsd') {
+        general[k] = number(settings[k]);
+      } else if (k === 'fxDate') {
+        general[k] = typeof settings[k] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(settings[k]) ? settings[k] : null;
+      }
+    }
+    snapshot.general = general;
+  }
+
+  snapshot.appearance = appearance;
+  return snapshot;
+}
+
+export function parseSettingsSnapshot(rawInput) {
+  let obj = rawInput;
+  if (typeof rawInput === 'string') {
+    const trimmed = rawInput.trim();
+    if (!trimmed) throw Error('Вставьте JSON снимка настроек.');
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      throw Error('Некорректный JSON: проверьте синтаксис скобок и кавычек.');
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw Error('Снимок должен быть JSON-объектом.');
+  }
+  if (obj.schemaVersion !== undefined && obj.schemaVersion !== SNAPSHOT_SCHEMA) {
+    throw Error(`Неподдерживаемая версия схемы: ${obj.schemaVersion}. Ожидается ${SNAPSHOT_SCHEMA}.`);
+  }
+  if (obj.product !== undefined && obj.product !== SNAPSHOT_PRODUCT) {
+    throw Error(`Снимок принадлежит другому инструменту (${String(obj.product)}).`);
+  }
+
+  const rawAppearance = obj.appearance && typeof obj.appearance === 'object' && !Array.isArray(obj.appearance)
+    ? obj.appearance
+    : (!obj.general && APPEARANCE.keys.some(k => Object.prototype.hasOwnProperty.call(obj, k)) ? obj : null);
+
+  const rawGeneral = obj.general && typeof obj.general === 'object' && !Array.isArray(obj.general)
+    ? obj.general
+    : null;
+
+  if (!rawAppearance && !rawGeneral) {
+    throw Error('В JSON не найдены разделы general или appearance.');
+  }
+
+  const warnings = [];
+  let appearancePatch = null;
+  if (rawAppearance) {
+    const candidate = {};
+    for (const [k, v] of Object.entries(rawAppearance)) {
+      if (FORBIDDEN_KEYS.has(k) || !APPEARANCE.keys.includes(k)) continue;
+      if (['accentColor', 'bgColor', 'settingsBgColor', 'settingsPanelColor', 'settingsAccentColor', 'dockBorderColor'].includes(k)) {
+        const hex = APPEARANCE.parseColor(String(v ?? ''));
+        if (!hex) throw Error(`Некорректный цвет для ${k}: ${String(v)}`);
+        candidate[k] = hex;
+      } else if (k === 'accentMode') {
+        if (!['minimal', 'normal', 'strong'].includes(v)) throw Error(`Неизвестный режим акцента: ${String(v)}`);
+        candidate[k] = v;
+      } else if (k === 'settingsPatternEnabled') {
+        if (typeof v !== 'boolean') throw Error('settingsPatternEnabled должен быть boolean (true/false)');
+        candidate[k] = v;
+      } else {
+        const n = Number(v);
+        if (v === null || v === '' || typeof v === 'boolean' || !Number.isFinite(n)) {
+          throw Error(`Поле ${k} должно быть конечным числом.`);
+        }
+        const [bMin, bMax] = APPEARANCE.bounds[k] || [-Infinity, Infinity];
+        if (n < bMin || n > bMax) {
+          warnings.push(`${k}: ${n} ограничено до допустимых границ [${bMin}, ${bMax}]`);
+        }
+        candidate[k] = n;
+      }
+    }
+    appearancePatch = APPEARANCE.snapshot(candidate);
+  }
+
+  let generalPatch = null;
+  if (rawGeneral) {
+    generalPatch = {};
+    for (const [k, v] of Object.entries(rawGeneral)) {
+      if (FORBIDDEN_KEYS.has(k) || !GENERAL_KEYS.includes(k)) continue;
+      if (['autoFollow', 'dock', 'showCredits', 'showUsd', 'showRub', 'showPreview'].includes(k)) {
+        if (typeof v !== 'boolean') throw Error(`Поле ${k} должно быть boolean (true/false).`);
+        generalPatch[k] = v;
+      } else if (k === 'theme') {
+        if (!['light', 'dark'].includes(v)) throw Error('theme должен быть "dark" или "light".');
+        generalPatch[k] = v;
+      } else if (k === 'title') {
+        if (typeof v !== 'string' || !v.trim()) throw Error('Название должно быть непустой строкой.');
+        generalPatch[k] = text(v.trim(), 48);
+      } else if (['fontSize', 'panelScale', 'budgetAlertPercent'].includes(k)) {
+        const n = Number(v);
+        if (v === null || v === '' || typeof v === 'boolean' || !Number.isFinite(n) || n < 0) {
+          throw Error(`Поле ${k} должно быть неотрицательным числом.`);
+        }
+        generalPatch[k] = k === 'fontSize'
+          ? Math.max(8, Math.min(72, n))
+          : k === 'panelScale'
+            ? Math.max(0.25, Math.min(4, n))
+            : Math.max(1, Math.min(100, n));
+      } else if (k === 'creditPlan') {
+        if (!CREDIT_PLANS.some(p => p.id === v)) throw Error(`Неизвестный тариф: ${String(v)}`);
+        generalPatch[k] = v;
+      } else if (k === 'fxMode') {
+        if (!['auto', 'manual'].includes(v)) throw Error('fxMode должен быть "auto" или "manual".');
+        generalPatch[k] = v;
+      } else if (k === 'usdPer10k' || k === 'rubPerUsd') {
+        if (v !== null) {
+          const n = Number(v);
+          if (typeof v === 'boolean' || !Number.isFinite(n) || n < 0) {
+            throw Error(`Поле ${k} должно быть числом >= 0 или null.`);
+          }
+          generalPatch[k] = n;
+        } else {
+          generalPatch[k] = null;
+        }
+      } else if (k === 'fxDate') {
+        if (v === null || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))) {
+          generalPatch[k] = v;
+        }
+      }
+    }
+    if (!Object.keys(generalPatch).length) generalPatch = null;
+  }
+
+  return {
+    schemaVersion: SNAPSHOT_SCHEMA,
+    scope: generalPatch ? 'all' : 'appearance',
+    general: generalPatch,
+    appearance: appearancePatch,
+    warnings
+  };
+}
+
+export function diffSnapshot(parsed, currentSettings) {
+  const changes = [];
+  if (parsed.general) {
+    for (const [k, v] of Object.entries(parsed.general)) {
+      if (currentSettings?.[k] !== v) changes.push(k);
+    }
+  }
+  if (parsed.appearance) {
+    const curApp = APPEARANCE.snapshot(currentSettings?.appearance || APPEARANCE.defaults);
+    for (const k of APPEARANCE.keys) {
+      if (curApp[k] !== parsed.appearance[k]) changes.push('appearance.' + k);
+    }
+  }
+  return changes;
+}
+
+export function copySettingsControl({
+  label = 'Копировать настройки',
+  scope = 'all',
+  getSettings,
+  getStatus = () => 'saved',
+  download,
+  className = ''
+}) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  if (className) btn.className = className;
+  btn.textContent = label;
+
+  const status = document.createElement('span');
+  status.className = 'small muted snapshot-copy-status';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+
+  const runCopy = copyTextWithFallback({
+    getText: async () => JSON.stringify(
+      buildSettingsSnapshot(getSettings(), { scope, status: getStatus() }),
+      null,
+      2
+    ),
+    filename: scope === 'appearance' ? 'weavy-credits-appearance.json' : 'weavy-credits-settings.json',
+    download,
+    triggerBtn: btn,
+    statusEl: status,
+    dialogTitle: scope === 'appearance' ? 'Снимок оформления' : 'Снимок настроек',
+    okMessage: scope === 'appearance' ? '✓ Оформление скопировано (JSON)' : '✓ Настройки скопированы (JSON)'
+  });
+
+  btn.addEventListener('click', runCopy);
+  return { button: btn, status };
+}
+
+let snapshotDialogSeq = 0;
+
+export function openSettingsSnapshotDialog({
+  currentSettings,
+  getStatus = () => 'saved',
+  onApply,
+  onPromoteDefaults,
+  onSavePreset,
+  download,
+  triggerBtn
+}) {
+  const titleId = 'snapshot-dialog-title-' + (++snapshotDialogSeq);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'snapshot-dialog';
+  dialog.setAttribute('aria-labelledby', titleId);
+
+  const head = document.createElement('div');
+  head.className = 'dialoghead';
+  const h2 = document.createElement('h2');
+  h2.id = titleId;
+  h2.textContent = 'Импорт / вставка снимка настроек';
+  const closeX = document.createElement('button');
+  closeX.type = 'button';
+  closeX.className = 'dialog-close';
+  closeX.setAttribute('aria-label', 'Закрыть');
+  closeX.textContent = '×';
+  head.append(h2, closeX);
+
+  const intro = document.createElement('p');
+  intro.className = 'small muted';
+  intro.textContent = 'Вставьте скопированный JSON настроек или оформления. Проверяются схема, единицы и границы; приватные данные проектов сюда не входят.';
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'actions';
+  const mkBtn = (text, fn, cls = '') => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    if (cls) b.className = cls;
+    b.textContent = text;
+    b.addEventListener('click', fn);
+    return b;
+  };
+
+  const area = document.createElement('textarea');
+  area.className = 'diagnostics-text snapshot-textarea';
+  area.setAttribute('spellcheck', 'false');
+  area.setAttribute('aria-label', 'JSON снимка настроек');
+  area.placeholder = '{\n  "schemaVersion": 1,\n  "product": "weavy-credits",\n  ...\n}';
+
+  const validationBox = document.createElement('div');
+  validationBox.className = 'money-result snapshot-validation';
+  validationBox.setAttribute('aria-live', 'polite');
+
+  const presetRow = document.createElement('div');
+  presetRow.className = 'preset-save-row';
+  const presetName = document.createElement('input');
+  presetName.type = 'text';
+  presetName.maxLength = 60;
+  presetName.placeholder = 'Название пресета (опционально)';
+  presetName.setAttribute('aria-label', 'Название пресета');
+
+  let parsedSnapshot = null;
+
+  const validate = () => {
+    const raw = area.value.trim();
+    if (!raw) {
+      parsedSnapshot = null;
+      validationBox.replaceChildren();
+      const p = document.createElement('p');
+      p.className = 'small muted';
+      p.textContent = 'Вставьте JSON или загрузите файл, чтобы увидеть отличия перед применением.';
+      validationBox.append(p);
+      applyBtn.disabled = promoteBtn.disabled = savePresetBtn.disabled = true;
+      return;
+    }
+    try {
+      const parsed = parseSettingsSnapshot(raw);
+      const changes = diffSnapshot(parsed, currentSettings);
+      parsedSnapshot = parsed;
+      validationBox.replaceChildren();
+      const strong = document.createElement('strong');
+      strong.textContent = `✓ Снимок проверен · область: ${parsed.scope === 'all' ? 'все настройки и оформление' : 'только оформление'}`;
+      const info = document.createElement('p');
+      info.className = 'small muted';
+      info.textContent = changes.length
+        ? `Будет изменено параметров: ${changes.length} (${changes.slice(0, 6).join(', ')}${changes.length > 6 ? '…' : ''})`
+        : 'Значения совпадают с текущими настройками.';
+      validationBox.append(strong, info);
+      if (parsed.warnings.length) {
+        const warn = document.createElement('p');
+        warn.className = 'small warn';
+        warn.textContent = parsed.warnings.join('; ');
+        validationBox.append(warn);
+      }
+      applyBtn.disabled = false;
+      promoteBtn.disabled = false;
+      savePresetBtn.disabled = !parsed.appearance;
+    } catch (e) {
+      parsedSnapshot = null;
+      validationBox.replaceChildren();
+      const err = document.createElement('p');
+      err.className = 'small warn';
+      err.textContent = '⚠ ' + e.message;
+      validationBox.append(err);
+      applyBtn.disabled = promoteBtn.disabled = savePresetBtn.disabled = true;
+    }
+  };
+
+  const pasteBtn = mkBtn('Вставить из буфера', async () => {
+    try {
+      if (typeof navigator?.clipboard?.readText !== 'function') {
+        throw Error('Чтение буфера недоступно — вставьте через Ctrl+V в поле ниже.');
+      }
+      const txt = await navigator.clipboard.readText();
+      if (!txt) throw Error('Буфер обмена пуст.');
+      area.value = txt;
+      validate();
+    } catch (e) {
+      validationBox.replaceChildren();
+      const p = document.createElement('p');
+      p.className = 'small warn';
+      p.textContent = e.message || 'Вставьте JSON в поле вручную (Ctrl+V).';
+      validationBox.append(p);
+      area.focus?.();
+    }
+  });
+
+  const loadFileBtn = mkBtn('Загрузить .json', () => {
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,application/json';
+    fileInput.onchange = async () => {
+      const f = fileInput.files?.[0];
+      if (!f) return;
+      area.value = await f.text();
+      validate();
+    };
+    fileInput.click();
+  });
+
+  const fillCurrentBtn = mkBtn('Подставить текущие', () => {
+    area.value = JSON.stringify(
+      buildSettingsSnapshot(currentSettings, { scope: 'all', status: getStatus() }),
+      null,
+      2
+    );
+    validate();
+  });
+
+  const exportDefaultsBtn = mkBtn('Скачать конфиг JSON', () => {
+    const payload = parsedSnapshot
+      ? buildSettingsSnapshot({
+          ...currentSettings,
+          ...(parsedSnapshot.general || {}),
+          appearance: parsedSnapshot.appearance || currentSettings.appearance
+        }, { scope: parsedSnapshot.scope, status: 'saved' })
+      : buildSettingsSnapshot(currentSettings, { scope: 'all', status: getStatus() });
+    download?.('weavy-credits-defaults.json', JSON.stringify(payload, null, 2));
+  });
+
+  toolbar.append(pasteBtn, loadFileBtn, fillCurrentBtn, exportDefaultsBtn);
+
+  const applyBtn = mkBtn('Применить сейчас', async () => {
+    if (!parsedSnapshot) return;
+    await onApply?.(parsedSnapshot);
+    dialog.close();
+  }, 'primary');
+
+  const promoteBtn = mkBtn('Сделать по умолчанию', async () => {
+    if (!parsedSnapshot) return;
+    await onPromoteDefaults?.(parsedSnapshot);
+    dialog.close();
+  });
+
+  const savePresetBtn = mkBtn('Сохранить как пресет', async () => {
+    if (!parsedSnapshot?.appearance) return;
+    const name = presetName.value.trim() || ('Пресет ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }));
+    await onSavePreset?.(name, parsedSnapshot.appearance);
+    dialog.close();
+  });
+
+  presetRow.append(presetName, savePresetBtn);
+
+  const footer = document.createElement('div');
+  footer.className = 'dialog-footer';
+  const cancelBtn = mkBtn('Отмена', () => dialog.close());
+  footer.append(cancelBtn, promoteBtn, applyBtn);
+
+  closeX.onclick = () => dialog.close();
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    triggerBtn?.focus?.({ preventScroll: true });
+  }, { once: true });
+
+  area.addEventListener('input', validate);
+  dialog.append(head, intro, toolbar, area, validationBox, presetRow, footer);
+  document.body.append(dialog);
+  validate();
+  dialog.showModal();
+  area.focus?.();
+  return dialog;
+}
+
+export function promoteToUserDefaults(settings, parsed = null) {
+  const source = parsed
+    ? {
+        ...settings,
+        ...(parsed.general || {}),
+        appearance: parsed.appearance || settings.appearance
+      }
+    : settings;
+  const snap = buildSettingsSnapshot(source, { scope: 'all', status: 'saved' });
+  return cleanUserDefaults({ general: snap.general, appearance: snap.appearance });
+}

@@ -18,7 +18,7 @@ function limit(tab){const now=Date.now(),b=buckets.get(tab)||{at:now,n:0};if(now
 async function route(m,sender){
  const page=fromWeavy(sender),ui=trusted(sender);if(!page&&!ui)throw Error('Источник сообщения не разрешён');
  const allowed=['hello','capture','open','route','findResult'];if(page&&!allowed.includes(m.type))throw Error('Сообщение страницы не разрешено');
- if(m.type==='hello'){const s=await read();return {settings:s.settings,profiles:s.profiles,runs:Object.values(s.runs),files:s.files,rates:s.rates,mappings:s.mappings,modelAssignments:s.modelAssignments,accountPrices:s.native?.accountPrices||{}};}
+ if(m.type==='hello'){const s=await read();return {settings:s.settings,profiles:s.profiles,runs:Object.values(s.runs),files:s.files,rates:s.rates,mappings:s.mappings,modelAssignments:s.modelAssignments,budgets:s.budgets||{},accountPrices:s.native?.accountPrices||{}};}
  if(m.type==='route'){
   const url=safeUrl(m.url);if(!url)throw Error('Некорректная страница');const s=await read(),matches=Object.entries(s.files).filter(([k,f])=>f.url===url);
   const c={url,title:text(m.title),fileKey:matches.length===1?matches[0][0]:null,seenAt:new Date().toISOString()};await chrome.storage.session.set({['tab:'+sender.tab.id]:c});
