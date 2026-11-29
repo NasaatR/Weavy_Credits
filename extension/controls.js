@@ -25,12 +25,14 @@ export function floatingPosition(anchor, viewport, width = 264, height = 270) {
   const below = Math.max(0, viewport.height - anchor.bottom - gap - margin);
   const above = Math.max(0, anchor.top - gap - margin);
   const up = below < Math.min(height, 200) && above > below;
-  const maxHeight = Math.max(120, Math.min(340, up ? above : below));
-  const usedHeight = Math.min(height, maxHeight);
+  const availHeight = up ? above : below;
   const left = Math.min(Math.max(margin, anchor.left), Math.max(margin, viewport.width - w - margin));
+  const maxHeightLimit = Math.max(120, Math.min(360, viewport.height - margin * 2));
+  const usedHeight = Math.min(height, Math.max(120, Math.min(maxHeightLimit, availHeight)));
   const maxTop = Math.max(margin, viewport.height - usedHeight - margin);
   const rawTop = up ? anchor.top - gap - usedHeight : anchor.bottom + gap;
   const top = Math.min(maxTop, Math.max(margin, rawTop));
+  const maxHeight = Math.max(120, Math.min(maxHeightLimit, up ? (anchor.top - gap - top) : (viewport.height - top - margin)));
   return { left, top, width: w, maxHeight, placement: up ? 'above' : 'below' };
 }
 
@@ -169,27 +171,33 @@ export function sliderWithInput({
   max = Infinity,
   step = 1,
   unit = '',
-  toDisplay = v => v,
-  fromDisplay = d => d,
+  toDisplay = null,
+  fromDisplay = null,
   formatPrecision = 2,
   onPreview,
   onCommit,
   onReset
 }) {
   const uid = 'slider-' + (++nextControlId);
-  const clampRaw = v => Math.min(max, Math.max(min, v));
+  const hasCustomDisplay = typeof toDisplay === 'function';
+  const mapToDisplay = hasCustomDisplay ? toDisplay : v => v;
+  const mapFromDisplay = typeof fromDisplay === 'function' ? fromDisplay : d => d;
+  const normZero = n => (Object.is(n, -0) || Math.abs(n) < 1e-12 ? 0 : n);
+  const clampRaw = v => normZero(Math.min(max, Math.max(min, v)));
   const cleanNum = (n, prec = formatPrecision) => {
     if (!Number.isFinite(n)) return 0;
     const p = 10 ** prec;
-    return Math.round(n * p) / p;
+    return normZero(Math.round(n * p) / p);
   };
+  const cleanDisplay = n => cleanNum(n, hasCustomDisplay ? formatPrecision : Math.max(formatPrecision, 4));
 
-  const dispRailMin = cleanNum(toDisplay(railMin));
-  const dispRailMax = cleanNum(toDisplay(railMax));
-  const dispMin = Number.isFinite(min) ? cleanNum(toDisplay(min)) : -Infinity;
-  const dispMax = Number.isFinite(max) ? cleanNum(toDisplay(max)) : Infinity;
+  const dispRailMin = cleanNum(mapToDisplay(railMin));
+  const dispRailMax = cleanNum(mapToDisplay(railMax));
+  const dispMin = Number.isFinite(min) ? cleanDisplay(mapToDisplay(min)) : -Infinity;
+  const dispMax = Number.isFinite(max) ? cleanDisplay(mapToDisplay(max)) : Infinity;
 
-  let currentRaw = Number.isFinite(Number(value)) ? Number(value) : getDefault();
+  const hasValidNum = v => v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v));
+  let currentRaw = clampRaw(hasValidNum(value) ? Number(value) : getDefault());
   let isDragging = false;
   let ignoreNextChange = false;
   let resetGeneration = 0;
@@ -274,6 +282,8 @@ export function sliderWithInput({
     if (dispVal > nextMax) nextMax = dispVal;
     rangeInput.min = String(nextMin);
     rangeInput.max = String(nextMax);
+    const rem = step > 0 ? Math.abs(((dispVal - dispRailMin) / step) - Math.round((dispVal - dispRailMin) / step)) : 0;
+    rangeInput.step = rem > 1e-4 ? 'any' : String(step);
     const extended = dispVal < dispRailMin || dispVal > dispRailMax;
     extBadge.hidden = !extended;
     root.dataset.extended = extended ? 'true' : 'false';
@@ -281,7 +291,7 @@ export function sliderWithInput({
 
   const syncVisuals = (raw, { skipTextIfFocused = true, shrinkRail = true } = {}) => {
     currentRaw = clampRaw(raw);
-    const disp = cleanNum(toDisplay(currentRaw));
+    const disp = cleanDisplay(mapToDisplay(currentRaw));
     syncRailBounds(disp, shrinkRail);
     rangeInput.value = String(disp);
     if (!skipTextIfFocused || document.activeElement !== numInput) {
@@ -295,7 +305,7 @@ export function sliderWithInput({
     resetGeneration++;
     isDragging = false;
     ignoreNextChange = true;
-    const def = getDefault();
+    const def = clampRaw(getDefault());
     syncVisuals(def, { skipTextIfFocused: false, shrinkRail: true });
     if (onReset) onReset(def);
     else onCommit?.(def);
@@ -321,10 +331,10 @@ export function sliderWithInput({
     if (ignoreNextChange || (isDragging && dragStartGen !== resetGeneration)) return;
     const disp = Number(rangeInput.value);
     if (!Number.isFinite(disp)) return;
-    const raw = clampRaw(fromDisplay(disp));
+    const raw = clampRaw(mapFromDisplay(disp));
     currentRaw = raw;
     if (document.activeElement !== numInput) {
-      numInput.value = String(cleanNum(disp));
+      numInput.value = String(cleanDisplay(disp));
       numInput.removeAttribute('aria-invalid');
     }
     resetBtn.disabled = isAtDefault(currentRaw);
@@ -338,7 +348,7 @@ export function sliderWithInput({
     }
     const disp = Number(rangeInput.value);
     if (!Number.isFinite(disp)) return;
-    const raw = clampRaw(fromDisplay(disp));
+    const raw = clampRaw(mapFromDisplay(disp));
     syncVisuals(raw, { skipTextIfFocused: false, shrinkRail: true });
     onCommit?.(currentRaw);
   });
@@ -356,7 +366,7 @@ export function sliderWithInput({
       numInput.setAttribute('aria-invalid', 'true');
       return;
     }
-    const raw = fromDisplay(disp);
+    const raw = normZero(mapFromDisplay(disp));
     if (raw < min || raw > max) {
       numInput.setAttribute('aria-invalid', 'true');
       return;
@@ -364,7 +374,7 @@ export function sliderWithInput({
     numInput.removeAttribute('aria-invalid');
     currentRaw = raw;
     syncRailBounds(disp, true);
-    rangeInput.value = String(cleanNum(disp));
+    rangeInput.value = String(cleanDisplay(disp));
     resetBtn.disabled = isAtDefault(currentRaw);
     onPreview?.(currentRaw);
   });
@@ -380,7 +390,7 @@ export function sliderWithInput({
       syncVisuals(currentRaw, { skipTextIfFocused: false, shrinkRail: true });
       return;
     }
-    const clamped = clampRaw(fromDisplay(disp));
+    const clamped = clampRaw(mapFromDisplay(disp));
     syncVisuals(clamped, { skipTextIfFocused: false, shrinkRail: true });
     onCommit?.(currentRaw);
   };
@@ -390,6 +400,14 @@ export function sliderWithInput({
     if (e.key === 'Enter') {
       e.preventDefault();
       commitNumeric();
+    } else if (e.key === 'Escape') {
+      const currentText = String(cleanDisplay(mapToDisplay(currentRaw)));
+      if (numInput.value.trim().replace(',', '.') !== currentText || numInput.hasAttribute('aria-invalid')) {
+        e.preventDefault();
+        e.stopPropagation();
+        syncVisuals(currentRaw, { skipTextIfFocused: false, shrinkRail: true });
+        numInput.select?.();
+      }
     }
   });
 
@@ -405,7 +423,7 @@ export function sliderWithInput({
     range: rangeInput,
     resetButton: resetBtn,
     getValue: () => currentRaw,
-    setValue: (v, opts) => syncVisuals(Number.isFinite(Number(v)) ? Number(v) : getDefault(), opts),
+    setValue: (v, opts) => syncVisuals(hasValidNum(v) ? Number(v) : getDefault(), opts),
     reset: performReset
   };
 }
@@ -552,7 +570,7 @@ const NEUTRAL_SWATCHES = ['#0f0f0f', '#141414', '#1e1e1e', '#2b2b2b', '#404040',
 const ACCENT_SWATCHES = ['#4ade80', '#60a5fa', '#fbbf24', '#f87171', '#a78bfa'];
 
 /**
- * Compact color control: clickable swatch + editable HEX/RGB/HSL input + reset button,
+ * Compact color control: clickable swatch + editable HEX/RGB/HSL/OKLCH input + reset button,
  * expanding on demand into a theme-matched neutral monochrome popover picker.
  */
 export function colorControl({
@@ -561,6 +579,8 @@ export function colorControl({
   value,
   defaultValue,
   getDefault = () => defaultValue,
+  preferNeutral = false,
+  contrastAgainst = null,
   onPreview,
   onCommit,
   onReset
@@ -610,7 +630,7 @@ export function colorControl({
   textInput.className = 'color-text-input';
   textInput.setAttribute('spellcheck', 'false');
   textInput.setAttribute('autocomplete', 'off');
-  textInput.setAttribute('aria-label', `${label} (HEX, RGB или HSL)`);
+  textInput.setAttribute('aria-label', `${label} (HEX, RGB, HSL или OKLCH)`);
 
   // Hidden native fallback picker inside popover trigger
   const nativeInput = document.createElement('input');
@@ -627,13 +647,14 @@ export function colorControl({
   popover.id = uid + '-popover';
   popover.className = 'color-popover';
   popover.setAttribute('role', 'dialog');
+  popover.setAttribute('aria-modal', 'true');
   popover.setAttribute('aria-label', `Палитра: ${label}`);
   popover.hidden = true;
 
   const formatRow = document.createElement('div');
   formatRow.className = 'color-format-row';
   const formatBtns = new Map();
-  for (const [fmtId, fmtLabel] of [['hex', 'HEX'], ['rgb', 'RGB'], ['hsl', 'HSL']]) {
+  for (const [fmtId, fmtLabel] of [['hex', 'HEX'], ['rgb', 'RGB'], ['hsl', 'HSL'], ['oklch', 'OKLCH']]) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'mini-pill' + (fmtId === format ? ' is-active' : '');
@@ -657,6 +678,7 @@ export function colorControl({
 
   const swatchGrid = document.createElement('div');
   swatchGrid.className = 'swatch-grid';
+  const swatchChips = [];
   for (const hex of [...NEUTRAL_SWATCHES, ...ACCENT_SWATCHES]) {
     const chip = document.createElement('button');
     chip.type = 'button';
@@ -669,7 +691,23 @@ export function colorControl({
       applyHex(hex, true);
     };
     swatchGrid.append(chip);
+    swatchChips.push(chip);
   }
+  swatchGrid.addEventListener('keydown', e => {
+    const idx = swatchChips.indexOf(document.activeElement);
+    if (idx < 0) return;
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (idx + 1) % swatchChips.length;
+    else if (e.key === 'ArrowLeft') next = (idx - 1 + swatchChips.length) % swatchChips.length;
+    else if (e.key === 'ArrowDown') next = Math.min(swatchChips.length - 1, idx + 5);
+    else if (e.key === 'ArrowUp') next = Math.max(0, idx - 5);
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = swatchChips.length - 1;
+    if (next >= 0) {
+      e.preventDefault();
+      swatchChips[next].focus?.();
+    }
+  });
 
   const hslSliders = document.createElement('div');
   hslSliders.className = 'color-hsl-sliders';
@@ -717,11 +755,16 @@ export function colorControl({
   const syncS = mkHslRow('Насыщ.', 100, '%', c => c.s, (c, v) => ({ ...c, s: v }));
   const syncL = mkHslRow('Ярк.', 100, '%', c => c.l, (c, v) => ({ ...c, l: v }));
 
+  const metaCue = document.createElement('div');
+  metaCue.className = 'color-meta-cue';
+  metaCue.setAttribute('aria-live', 'polite');
+
   const popActions = document.createElement('div');
   popActions.className = 'color-pop-actions';
   const nativeBtn = document.createElement('button');
   nativeBtn.type = 'button';
-  nativeBtn.textContent = 'Системная пипетка…';
+  nativeBtn.textContent = 'Пипетка…';
+  nativeBtn.title = 'Системная пипетка цвета';
   nativeBtn.onclick = () => nativeInput.click();
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
@@ -732,10 +775,26 @@ export function colorControl({
   nativeInput.addEventListener('change', () => applyHex(nativeInput.value, true));
   popActions.append(nativeBtn, nativeInput, closeBtn);
 
-  popover.append(formatRow, swatchesTitle, swatchGrid, hslSliders, popActions);
+  popover.append(formatRow, swatchesTitle, swatchGrid, hslSliders, metaCue, popActions);
   root.append(popover);
 
   const isDefault = () => currentHex.toLowerCase() === getDefault().toLowerCase();
+
+  const syncMetaCue = () => {
+    const neutral = APPEARANCE.isNeutralGray(currentHex);
+    const parts = [neutral ? 'R=G=B (нейтральный)' : preferNeutral ? 'Есть оттенок (не R=G=B)' : 'Акцентный оттенок'];
+    let warn = !neutral && preferNeutral;
+    if (typeof contrastAgainst === 'function') {
+      const refHex = contrastAgainst();
+      if (refHex) {
+        const ratio = APPEARANCE.contrastRatio(currentHex, refHex);
+        parts.push(`контраст ${ratio.toFixed(1)}:1`);
+        if (ratio < 4.5) warn = true;
+      }
+    }
+    metaCue.textContent = parts.join(' · ');
+    metaCue.dataset.state = warn ? 'warn' : 'ok';
+  };
 
   const syncUi = ({ skipTextIfFocused = true } = {}) => {
     swatchBtn.style.background = currentHex;
@@ -751,6 +810,7 @@ export function colorControl({
     syncH();
     syncS();
     syncL();
+    syncMetaCue();
   };
 
   const applyHex = (hex, commit = false) => {
@@ -771,7 +831,11 @@ export function colorControl({
     if (!open || !swatchBtn.isConnected) return;
     const rect = swatchBtn.getBoundingClientRect?.();
     if (!rect) return;
-    const pos = floatingPosition(rect, viewport(), 268, 290);
+    const v = viewport();
+    const initial = floatingPosition(rect, v, 272, 330);
+    popover.style.width = initial.width + 'px';
+    const measuredH = Math.min(360, Math.max(260, popover.scrollHeight || 330));
+    const pos = floatingPosition(rect, v, 272, measuredH);
     popover.style.left = pos.left + 'px';
     popover.style.top = pos.top + 'px';
     popover.style.width = pos.width + 'px';
@@ -785,10 +849,35 @@ export function colorControl({
     closePopover(false);
   };
   const onDocKeyDown = e => {
-    if (e.key === 'Escape' && open) {
+    if (!open) return;
+    if (e.key === 'Escape') {
+      if (e.defaultPrevented) return;
+      if (e.target === textInput && (textInput.value !== APPEARANCE.formatColor(currentHex, format) || textInput.hasAttribute('aria-invalid'))) {
+        e.preventDefault();
+        e.stopPropagation();
+        syncUi({ skipTextIfFocused: false });
+        textInput.select?.();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       closePopover(true);
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusable = [...popover.querySelectorAll('button:not(:disabled), input:not([tabindex="-1"]):not(:disabled)')];
+      if (!focusable.length) return;
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (!popover.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus?.();
+      } else if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus?.();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus?.();
+      }
     }
   };
   const onViewportMove = () => {
@@ -844,6 +933,7 @@ export function colorControl({
       listening = true;
     }
     syncUi();
+    (formatBtns.get(format) || closeBtn).focus?.({ preventScroll: true });
   };
 
   swatchBtn.addEventListener('click', openPopover);
@@ -874,6 +964,14 @@ export function colorControl({
     if (e.key === 'Enter') {
       e.preventDefault();
       commitText();
+    } else if (e.key === 'Escape') {
+      const expected = APPEARANCE.formatColor(currentHex, format);
+      if (textInput.value !== expected || textInput.hasAttribute('aria-invalid')) {
+        e.preventDefault();
+        e.stopPropagation();
+        syncUi({ skipTextIfFocused: false });
+        textInput.select?.();
+      }
     }
   });
 

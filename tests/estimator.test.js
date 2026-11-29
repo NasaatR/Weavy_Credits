@@ -1,8 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {estimateBatch, extractEntryParameters, summarizePlanItems} from '../extension/estimator.js';
+import {
+  estimateBatch,
+  extractEntryParameters,
+  summarizePlanItems,
+  BUILTIN_ESTIMATOR_TEMPLATES,
+  buildPlanFromTemplate,
+  computeBudgetImpact
+} from '../extension/estimator.js';
 import {catalogEntry} from '../extension/pricing.js';
-import {cleanRate} from '../extension/core.js';
+import {cleanRate, cleanSettings, sanitizeEstimatorTemplates} from '../extension/core.js';
 
 test('extractEntryParameters reads parameter rules cleanly', () => {
   const gpt2 = catalogEntry('ChatGPT Images 2.0');
@@ -58,4 +65,49 @@ test('estimateBatch honors custom manual tariffs and summarizePlanItems aggregat
   assert.equal(total.central, 200);
   assert.equal(total.money.usd, 2);
   assert.equal(total.money.rub, 200);
+});
+
+test('builtin estimator workflow templates resolve completely with zero unknown entries', () => {
+  assert.ok(BUILTIN_ESTIMATOR_TEMPLATES.length >= 3);
+  for (const tpl of BUILTIN_ESTIMATOR_TEMPLATES) {
+    const items = buildPlanFromTemplate(tpl, { moneySettings: { usdPer10k: 100, rubPerUsd: 90 } });
+    assert.equal(items.length, tpl.items.length);
+    const total = summarizePlanItems(items, { usdPer10k: 100, rubPerUsd: 90 });
+    assert.equal(total.unknown, 0, `${tpl.name} should have zero unknown costs`);
+    assert.ok(total.central > 0);
+  }
+});
+
+test('computeBudgetImpact tracks ok, warn, and over-budget pre-flight guardrails', () => {
+  const ok = computeBudgetImpact({ budget: 1000, spentCredits: 200, plannedCentral: 300, alertPercent: 80 });
+  assert.equal(ok.hasBudget, true);
+  assert.equal(ok.currentPct, 20);
+  assert.equal(ok.projectedPct, 50);
+  assert.equal(ok.remaining, 500);
+  assert.equal(ok.level, 'ok');
+
+  const warn = computeBudgetImpact({ budget: 1000, spentCredits: 500, plannedCentral: 350, alertPercent: 80 });
+  assert.equal(warn.projectedPct, 85);
+  assert.equal(warn.level, 'warn');
+
+  const over = computeBudgetImpact({ budget: 1000, spentCredits: 700, plannedCentral: 400, alertPercent: 80 });
+  assert.equal(over.projectedPct, 110);
+  assert.equal(over.remaining, -100);
+  assert.equal(over.level, 'over');
+
+  assert.equal(computeBudgetImpact({ budget: undefined, spentCredits: 100 }).hasBudget, false);
+});
+
+test('sanitizeEstimatorTemplates preserves valid custom templates and stays backward compatible', () => {
+  const legacy = cleanSettings({ title: 'Legacy' });
+  assert.deepEqual(legacy.estimatorTemplates, []);
+
+  const cleaned = sanitizeEstimatorTemplates([
+    { id: '__proto__', name: 'Bad', items: [{ model: 'Recraft V3', count: 2 }] },
+    { id: 'tpl-1', name: 'My Flow', items: [{ model: 'Recraft V3', count: 50000 }, { model: '   ', count: 2 }] }
+  ]);
+  assert.equal(cleaned.length, 1);
+  assert.equal(cleaned[0].id, 'tpl-1');
+  assert.equal(cleaned[0].items.length, 1);
+  assert.equal(cleaned[0].items[0].count, 10000);
 });

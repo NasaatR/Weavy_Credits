@@ -29,12 +29,12 @@ export function applyPageAppearance(settings) {
   root.classList.toggle('light', isLight);
   root.style.colorScheme = isLight ? 'light' : 'dark';
   if (document.body) document.body.classList.toggle('light', isLight);
-  root.style.setProperty('--font', (settings.fontSize || 14) + 'px');
+  root.style.setProperty('--font', (settings.fontSize ?? 14) + 'px');
 }
 
 export function appearanceSections(
   settings,
-  { el, btn, actions, save, saveSettings, download }
+  { el, btn, actions, save, saveSettings, download, onRefresh }
 ) {
   let value = APPEARANCE.snapshot(settings.appearance);
   let customPresets = APPEARANCE.sanitizePresets(settings.customPresets);
@@ -226,12 +226,13 @@ export function appearanceSections(
     return ctrl.el;
   };
 
-  const color = (key, label) => {
+  const color = (key, label, extra = {}) => {
     const ctrl = colorControl({
       name: key,
       label,
       value: value[key],
       getDefault: () => getDefaultFor(key),
+      ...extra,
       onPreview: hex => previewChange(key, hex),
       onCommit: hex => commitKey(key, hex),
       onReset: def => commitKey(key, def)
@@ -282,9 +283,13 @@ export function appearanceSections(
       download,
       triggerBtn: pasteAppBtn,
       onApply: async parsed => {
-        if (parsed.general && saveSettings) await saveSettings({ ...parsed.general, ...(parsed.appearance ? { appearance: parsed.appearance } : {}) });
-        else if (parsed.appearance) await commitImmediate(parsed.appearance);
+        if (parsed.general && saveSettings) {
+          await saveSettings({ ...parsed.general, ...(parsed.appearance ? { appearance: parsed.appearance } : {}) });
+          onRefresh?.();
+          return;
+        }
         if (parsed.appearance) {
+          await commitImmediate(parsed.appearance);
           value = APPEARANCE.snapshot(parsed.appearance);
           paint();
         }
@@ -296,7 +301,12 @@ export function appearanceSections(
         if (parsed.appearance) patch.appearance = parsed.appearance;
         if (saveSettings) await saveSettings(patch);
         settings.userDefaults = userDefaults;
+        if (parsed.general) {
+          onRefresh?.();
+          return;
+        }
         if (parsed.appearance) await commitImmediate(parsed.appearance);
+        else paint();
       },
       onSavePreset: async (name, app) => {
         const nextPreset = { id: 'custom-' + crypto.randomUUID(), name, values: APPEARANCE.snapshot(app) };
@@ -339,8 +349,8 @@ export function appearanceSections(
     el(
       'div',
       { class: 'appearance-grid' },
-      color('accentColor', 'Акцент дока'),
-      color('bgColor', 'Фон дока'),
+      color('accentColor', 'Акцент дока', { contrastAgainst: () => value.bgColor }),
+      color('bgColor', 'Фон дока', { preferNeutral: true, contrastAgainst: () => APPEARANCE.foreground(value.bgColor) }),
       slider('borderRadius', 'Радиус углов', 'px', 1),
       slider('dockButtonSize', 'Размер кнопок', 'px', 1),
       slider('dockOpacity', 'Непрозрачность фона', '%', 1),
@@ -388,9 +398,9 @@ export function appearanceSections(
     el(
       'div',
       { class: 'appearance-grid' },
-      color('settingsBgColor', 'Фон страницы'),
-      color('settingsPanelColor', 'Карточки и верхняя панель'),
-      color('settingsAccentColor', 'Акцент элементов'),
+      color('settingsBgColor', 'Фон страницы', { preferNeutral: true }),
+      color('settingsPanelColor', 'Карточки и верхняя панель', { preferNeutral: true, contrastAgainst: () => APPEARANCE.foreground(value.settingsPanelColor) }),
+      color('settingsAccentColor', 'Акцент элементов', { preferNeutral: true, contrastAgainst: () => value.settingsPanelColor }),
       slider('settingsPatternSpacing', 'Шаг точек фона', 'px', 1),
       slider('settingsPatternOpacity', 'Контраст точек', '%', 1)
     ),

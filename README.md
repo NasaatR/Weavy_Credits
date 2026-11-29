@@ -2,11 +2,11 @@
 
 [Русская документация](README.ru.md)
 
-Chrome Manifest V3 extension for estimating credit usage from saved Weavy (`app.weavy.ai`) generations. Confirmed debits/refunds and catalog estimates stay strictly separated in the audit; the main UI displays one midpoint estimate while unpriced runs remain explicitly uncounted. The extension UI is in Russian.
+Chrome Manifest V3 extension for tracking and estimating credit usage from saved Weavy (`app.weavy.ai`) generations. Confirmed debits/refunds and catalog estimates stay strictly separated in the audit; the main UI displays one midpoint estimate while unpriced runs remain explicitly uncounted. The extension UI is in Russian.
 
 ## Download and install
 
-Version **1.9.0**, Chrome **116+**. [Download the ready-to-load ZIP](https://github.com/NasaatR/Weavy_Credits/raw/refs/heads/main/downloads/WEAVY-CREDITS-1.9.0.zip). The archive contains **`WEAVY-CREDITS-1.9.0/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (not a signed Chrome Web Store package; no build tools required to install).
+Version **2.0.0**, Chrome **116+**. [Download the ready-to-load ZIP](https://github.com/NasaatR/Weavy_Credits/raw/refs/heads/main/downloads/WEAVY-CREDITS-2.0.0.zip). The archive contains **`WEAVY-CREDITS-2.0.0/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (unpacked developer extension, not Chrome Web Store signed; no build tools required to install).
 
 1. Extract the archive completely.
 2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
@@ -15,17 +15,23 @@ Version **1.9.0**, Chrome **116+**. [Download the ready-to-load ZIP](https://git
 
 **Updating:** back up data in Settings, replace all files in the existing **`extension`** directory, click **Reload** in `chrome://extensions`, and reload open Weavy tabs. Keep the installed extension directory to preserve local history.
 
-## Key features in 1.9.0
+## Key features
 
-- **Strict `R=G=B` monochrome & semantic controls:** Pure neutral gray surfaces across dark and light modes (`#141414` / `#1e1e1e` / `#2b2b2b` and `#f4f4f4` / `#ffffff`) with theme-matched `color-scheme` and overlays. Replaced mismatched dropdowns/checkboxes with radio cards (`creditPlan`), segmented controls (`fxMode`, `accentMode`), and `role="switch"` toggles.
-- **Sliders, unbounded exact inputs & double-click reset:** Every visual dimension (`fontSize`, `panelScale`, `budgetAlertPercent`, dock radii/blur/shadow/border, page pattern) pairs a range slider with an exact numeric field that accepts valid values outside the slider rail without clamping. Double-clicking any slider thumb/track (or pressing `↺`) resets it to default while double-clicking inside the numeric input preserves text selection.
-- **Compact themed color editor:** Clickable swatch + editable `HEX`/`RGB`/`HSL` input + reset button, expanding into a theme-matched neutral monochrome popover picker with `R=G=B` swatches, HSL sliders, and `Escape` focus return.
-- **Pre-flight cost estimator & budget alerts:** Collapse-ready **Калькулятор сметы до запуска** in *Тарифы моделей* plans multi-step generation batches in credits/USD/RUB without mixing into history; Report Hero shows a live budget progress bar and configurable alert threshold (`budgetAlertPercent`, default `80%`, reflected in the Weavy floating dock).
+- **Strict `R=G=B` monochrome & semantic controls:** Pure neutral gray surfaces across dark and light modes (`#141414` / `#1e1e1e` / `#2b2b2b` and `#f4f4f4` / `#ffffff`) with theme-matched `color-scheme` and overlays, radio cards (`creditPlan`), segmented controls (`fxMode`, `accentMode`), and `role="switch"` toggles.
+- **Command Palette (`Ctrl+K` / `Cmd+K` or `⌘K`):** Monochrome quick-action palette to jump between tabs, switch dock presets, toggle dark/light theme or Weavy floating dock, focus any loaded project file, load pre-flight estimator templates, or copy reports/settings without mouse hunting.
+- **Pre-flight estimator, workflow templates & budget guardrail:** Collapse-ready **Калькулятор сметы до запуска** in *Тарифы моделей* includes live model filtering, active-project model chips, one-click workflow templates (plus custom saved templates in `settings.estimatorTemplates`), `−`/`+` batch steppers, session draft persistence, and a live **Budget Impact Guardrail** (`current% → projected%`) against the active project budget.
+- **Sliders, unbounded exact inputs & double-click reset:** Visual settings (`fontSize`, `panelScale`, `budgetAlertPercent`, dock geometry, page dot pattern) pair range sliders with exact numeric fields supporting out-of-rail values, `Escape` revert on invalid edits, and double-click slider reset (`touch-action: manipulation`, plus `↺` button parity and numeric text-selection isolation).
+- **Compact themed color editor (`HEX` / `RGB` / `HSL` / `OKLCH`):** Clickable swatch + editable color field + reset button, expanding into a viewport-clamped `R=G=B` popover with focus trapping, neutral/contrast cues, arrow-key swatch grid, and `Escape` focus return.
+- **Settings snapshot diff (`Merge` vs `Replace`) & default promotion:** Copy portable allowlisted JSON (`schemaVersion: 1`, explicit `0`/`false`, zero secrets/paths) with manual-copy fallback; paste/import partial or full snapshots with readable `old → new` diff preview, save custom presets, or promote to personal defaults (`Мои по умолчанию`).
 
-## Settings snapshot & shortcuts
+## Keyboard shortcuts
 
-- **One-click Copy & Paste / Promote:** Copy portable, allowlisted JSON (`schemaVersion: 1`, `product: "weavy-credits"`, active units, `pending` vs `saved` state — zero secrets, paths, or project data) with selectable fallback if clipboard access is blocked; paste/import snapshots with live diff preview, save custom presets, or promote a snapshot to personal defaults (`Мои по умолчанию`).
-- **Keyboard shortcuts:** `1`–`4` (or `Alt+1`–`Alt+4`) switch views (*Отчёт*, *Тарифы моделей*, *Настройки*, *Данные*); `/` focuses search; `Escape` closes active menus/popovers/dialogs.
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+K` / `Cmd+K` / `?` | Open Command Palette & shortcut hints |
+| `1`–`4` or `Alt+1`–`Alt+4` | Switch views (*Отчёт*, *Тарифы моделей*, *Настройки*, *Данные*) |
+| `/` | Focus active search input |
+| `Escape` | Revert invalid partial input or close active menu / color popover / modal |
 
 ## Package validation and Defender
 
@@ -49,6 +55,6 @@ npm run preview      # synthetic UI server at http://127.0.0.1:18765 (?width=320
 npm run package      # deterministic ZIP in downloads/
 ```
 
-**Verified checks (1.9.0):** `npm run build` / `python build.py`, `node scripts/audit-runtime.mjs` (26 JS files), `npm test` (270 synthetic extension/DOM tests), `npm run test:reference` (10 reference analyzer test files), `npm run package` + `SHA256SUMS`, and live headless Chrome CDP inspection at `420×760` dark and `320×600` light (`scrollWidth <= clientWidth`, `R=G=B` computed colors, zero console errors, real mouse double-click slider reset, popover bounds/Escape, and snapshot validation). Authenticated live Weavy billing remains outside local synthetic verification. See [testing notes](docs/TESTING.md) and [project guidance](AGENTS.md).
+**Verified checks (2.0.0):** `npm run build` / `python build.py`, `node scripts/audit-runtime.mjs` (27 JS files), `npm test` (281 synthetic extension/DOM tests), `npm run test:reference` (10 reference analyzer test files), `npm run package` (`WEAVY-CREDITS-2.0.0.zip` + `SHA256SUMS`), and live headless Chrome CDP inspection at `420×760` dark, `320×600` light, `320×600` `font=22`, and `320×600` `font=36` (`scrollWidth <= clientWidth`, `R=G=B` computed surfaces, zero console/runtime errors, `Ctrl+K` command palette, real mouse double-click slider reset, color popover viewport bounds + `OKLCH` + `Tab` trap + `Escape` focus return, partial snapshot diff preview, and estimator template layout). Authenticated live Weavy billing remains outside local synthetic verification. See [testing notes](docs/TESTING.md) and [project guidance](AGENTS.md).
 
 Maintained by [NasaatR](https://github.com/NasaatR). Made by Nasaat. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

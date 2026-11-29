@@ -2,7 +2,7 @@ import {VERSION} from './version.js';
 import {APPEARANCE} from './appearance.js';
 import {DEFAULTS, cleanUserDefaults, number, text} from './core.js';
 import {CREDIT_PLANS} from './currency.js';
-import {copyTextWithFallback} from './controls.js';
+import {copyTextWithFallback, segmentedControl} from './controls.js';
 
 export const SNAPSHOT_SCHEMA = 1;
 export const SNAPSHOT_PRODUCT = 'weavy-credits';
@@ -87,6 +87,52 @@ export function buildSettingsSnapshot(settings = {}, { scope = 'all', status = '
   return snapshot;
 }
 
+const FIELD_LABELS = Object.freeze({
+  title: 'Название',
+  theme: 'Тема',
+  fontSize: 'Размер текста',
+  panelScale: 'Масштаб дока',
+  budgetAlertPercent: 'Порог бюджета',
+  creditPlan: 'Тариф Weavy',
+  usdPer10k: 'Цена 10 000 кр.',
+  fxMode: 'Режим курса',
+  rubPerUsd: 'Курс RUB/USD',
+  fxDate: 'Дата курса',
+  dock: 'Док в Weavy',
+  showCredits: 'Кредиты в доке',
+  showUsd: 'USD в доке',
+  showRub: 'RUB в доке',
+  autoFollow: 'Следовать за файлом',
+  showPreview: 'Предпросмотр на кнопке',
+  accentColor: 'Акцент дока',
+  bgColor: 'Фон дока',
+  borderRadius: 'Радиус углов',
+  dockButtonSize: 'Размер кнопок',
+  dockOpacity: 'Непрозрачность дока',
+  dockBlur: 'Размытие дока',
+  accentMode: 'Акцент кнопки',
+  dockShadow: 'Сила тени',
+  dockShadowSoftness: 'Мягкость тени',
+  dockShadowDirection: 'Угол тени',
+  dockShadowDistance: 'Смещение тени',
+  dockBorderWidth: 'Обводка дока',
+  dockBorderColor: 'Цвет обводки',
+  dockBorderOpacity: 'Прозрачность обводки',
+  settingsBgColor: 'Фон страницы',
+  settingsPanelColor: 'Панель и карточки',
+  settingsAccentColor: 'Акцент страницы',
+  settingsPatternSpacing: 'Шаг точек',
+  settingsPatternOpacity: 'Контраст точек',
+  settingsPatternEnabled: 'Точки на фоне'
+});
+
+const formatDiffVal = (key, val) => {
+  if (val === undefined || val === null) return '—';
+  if (typeof val === 'boolean') return val ? 'Вкл' : 'Выкл';
+  const unit = SNAPSHOT_UNITS[key];
+  return unit ? `${val} ${unit}` : String(val);
+};
+
 export function parseSettingsSnapshot(rawInput) {
   let obj = rawInput;
   if (typeof rawInput === 'string') {
@@ -122,6 +168,7 @@ export function parseSettingsSnapshot(rawInput) {
 
   const warnings = [];
   let appearancePatch = null;
+  let appearanceKeys = [];
   if (rawAppearance) {
     const candidate = {};
     for (const [k, v] of Object.entries(rawAppearance)) {
@@ -144,14 +191,21 @@ export function parseSettingsSnapshot(rawInput) {
         const [bMin, bMax] = APPEARANCE.bounds[k] || [-Infinity, Infinity];
         if (n < bMin || n > bMax) {
           warnings.push(`${k}: ${n} ограничено до допустимых границ [${bMin}, ${bMax}]`);
+          candidate[k] = Math.min(bMax, Math.max(bMin, n));
+        } else {
+          candidate[k] = n;
         }
-        candidate[k] = n;
       }
     }
-    appearancePatch = APPEARANCE.snapshot(candidate);
+    appearanceKeys = Object.keys(candidate);
+    if (!appearanceKeys.length && !rawGeneral) {
+      throw Error('В разделе appearance не найдено допустимых полей.');
+    }
+    if (appearanceKeys.length) appearancePatch = candidate;
   }
 
   let generalPatch = null;
+  let generalKeys = [];
   if (rawGeneral) {
     generalPatch = {};
     for (const [k, v] of Object.entries(rawGeneral)) {
@@ -170,11 +224,11 @@ export function parseSettingsSnapshot(rawInput) {
         if (v === null || v === '' || typeof v === 'boolean' || !Number.isFinite(n) || n < 0) {
           throw Error(`Поле ${k} должно быть неотрицательным числом.`);
         }
-        generalPatch[k] = k === 'fontSize'
-          ? Math.max(8, Math.min(72, n))
-          : k === 'panelScale'
-            ? Math.max(0.25, Math.min(4, n))
-            : Math.max(1, Math.min(100, n));
+        const [gMin, gMax] = k === 'fontSize' ? [8, 72] : k === 'panelScale' ? [0.25, 4] : [1, 100];
+        if (n < gMin || n > gMax) {
+          warnings.push(`${k}: ${n} ограничено до допустимых границ [${gMin}, ${gMax}]`);
+        }
+        generalPatch[k] = Math.max(gMin, Math.min(gMax, n));
       } else if (k === 'creditPlan') {
         if (!CREDIT_PLANS.some(p => p.id === v)) throw Error(`Неизвестный тариф: ${String(v)}`);
         generalPatch[k] = v;
@@ -197,7 +251,8 @@ export function parseSettingsSnapshot(rawInput) {
         }
       }
     }
-    if (!Object.keys(generalPatch).length) generalPatch = null;
+    generalKeys = Object.keys(generalPatch);
+    if (!generalKeys.length) generalPatch = null;
   }
 
   return {
@@ -205,24 +260,78 @@ export function parseSettingsSnapshot(rawInput) {
     scope: generalPatch ? 'all' : 'appearance',
     general: generalPatch,
     appearance: appearancePatch,
+    generalKeys,
+    appearanceKeys,
+    isPartial: (generalPatch ? generalKeys.length < GENERAL_KEYS.length : false) || (appearancePatch ? appearanceKeys.length < APPEARANCE.keys.length : false),
     warnings
   };
 }
 
-export function diffSnapshot(parsed, currentSettings) {
-  const changes = [];
+export function resolveSnapshotPatch(parsed, currentSettings = {}, mode = 'merge') {
+  const isReplace = mode === 'replace';
+  const patch = {};
   if (parsed.general) {
-    for (const [k, v] of Object.entries(parsed.general)) {
-      if (currentSettings?.[k] !== v) changes.push(k);
+    if (isReplace) {
+      for (const k of GENERAL_KEYS) {
+        patch[k] = Object.prototype.hasOwnProperty.call(parsed.general, k) ? parsed.general[k] : DEFAULTS[k];
+      }
+    } else {
+      Object.assign(patch, parsed.general);
     }
   }
   if (parsed.appearance) {
-    const curApp = APPEARANCE.snapshot(currentSettings?.appearance || APPEARANCE.defaults);
-    for (const k of APPEARANCE.keys) {
-      if (curApp[k] !== parsed.appearance[k]) changes.push('appearance.' + k);
+    const baseApp = isReplace
+      ? {
+          ...APPEARANCE.defaults,
+          ...(parsed.general?.theme === 'light' || (!parsed.general && currentSettings?.theme === 'light')
+            ? APPEARANCE.themeDefaults('light')
+            : {})
+        }
+      : APPEARANCE.snapshot(currentSettings?.appearance || APPEARANCE.defaults);
+    patch.appearance = APPEARANCE.snapshot({ ...baseApp, ...parsed.appearance });
+  }
+  return patch;
+}
+
+export function diffSnapshotDetails(parsed, currentSettings, mode = 'merge') {
+  const resolved = resolveSnapshotPatch(parsed, currentSettings, mode);
+  const details = [];
+  for (const k of GENERAL_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(resolved, k)) continue;
+    const prev = currentSettings?.[k];
+    const next = resolved[k];
+    if (prev !== next) {
+      details.push({
+        key: k,
+        label: FIELD_LABELS[k] || k,
+        from: formatDiffVal(k, prev),
+        to: formatDiffVal(k, next)
+      });
     }
   }
-  return changes;
+  if (resolved.appearance) {
+    const curApp = APPEARANCE.snapshot(currentSettings?.appearance || APPEARANCE.defaults);
+    for (const k of APPEARANCE.keys) {
+      const prev = curApp[k];
+      const next = resolved.appearance[k];
+      const same = APPEARANCE.COLOR_KEYS.has(k)
+        ? String(prev).toLowerCase() === String(next).toLowerCase()
+        : prev === next;
+      if (!same) {
+        details.push({
+          key: 'appearance.' + k,
+          label: FIELD_LABELS[k] || k,
+          from: formatDiffVal(k, prev),
+          to: formatDiffVal(k, next)
+        });
+      }
+    }
+  }
+  return details;
+}
+
+export function diffSnapshot(parsed, currentSettings, mode = 'merge') {
+  return diffSnapshotDetails(parsed, currentSettings, mode).map(d => d.key);
 }
 
 export function copySettingsControl({
@@ -310,6 +419,21 @@ export function openSettingsSnapshotDialog({
   area.setAttribute('aria-label', 'JSON снимка настроек');
   area.placeholder = '{\n  "schemaVersion": 1,\n  "product": "weavy-credits",\n  ...\n}';
 
+  let importMode = 'merge';
+  const modeCtrl = segmentedControl({
+    name: 'snapshotImportMode',
+    label: 'Режим импорта',
+    value: importMode,
+    options: [
+      { value: 'merge', label: 'Обновить указанные' },
+      { value: 'replace', label: 'Заменить все (остальное — стандарт)' }
+    ],
+    onChange: nextMode => {
+      importMode = nextMode;
+      validate();
+    }
+  });
+
   const validationBox = document.createElement('div');
   validationBox.className = 'money-result snapshot-validation';
   validationBox.setAttribute('aria-live', 'polite');
@@ -323,6 +447,18 @@ export function openSettingsSnapshotDialog({
   presetName.setAttribute('aria-label', 'Название пресета');
 
   let parsedSnapshot = null;
+
+  const resolveForMode = parsed => {
+    const resolved = resolveSnapshotPatch(parsed, currentSettings, importMode);
+    const general = parsed.general ? { ...resolved } : null;
+    if (general) delete general.appearance;
+    return {
+      ...parsed,
+      mode: importMode,
+      general,
+      appearance: resolved.appearance || null
+    };
+  };
 
   const validate = () => {
     const raw = area.value.trim();
@@ -338,17 +474,38 @@ export function openSettingsSnapshotDialog({
     }
     try {
       const parsed = parseSettingsSnapshot(raw);
-      const changes = diffSnapshot(parsed, currentSettings);
+      const details = diffSnapshotDetails(parsed, currentSettings, importMode);
       parsedSnapshot = parsed;
       validationBox.replaceChildren();
       const strong = document.createElement('strong');
-      strong.textContent = `✓ Снимок проверен · область: ${parsed.scope === 'all' ? 'все настройки и оформление' : 'только оформление'}`;
+      strong.textContent = `✓ Снимок проверен · ${parsed.scope === 'all' ? 'все настройки и оформление' : 'только оформление'}${parsed.isPartial ? ' (частичный)' : ''}`;
       const info = document.createElement('p');
       info.className = 'small muted';
-      info.textContent = changes.length
-        ? `Будет изменено параметров: ${changes.length} (${changes.slice(0, 6).join(', ')}${changes.length > 6 ? '…' : ''})`
+      info.textContent = details.length
+        ? `Будет изменено параметров: ${details.length}`
         : 'Значения совпадают с текущими настройками.';
       validationBox.append(strong, info);
+      if (details.length) {
+        const list = document.createElement('ul');
+        list.className = 'snapshot-diff-list';
+        for (const d of details.slice(0, 8)) {
+          const li = document.createElement('li');
+          const lbl = document.createElement('span');
+          lbl.textContent = d.label;
+          const val = document.createElement('span');
+          val.className = 'snapshot-diff-vals';
+          val.textContent = `${d.from} → ${d.to}`;
+          li.append(lbl, val);
+          list.append(li);
+        }
+        if (details.length > 8) {
+          const more = document.createElement('li');
+          more.className = 'muted';
+          more.textContent = `…и ещё ${details.length - 8}`;
+          list.append(more);
+        }
+        validationBox.append(list);
+      }
       if (parsed.warnings.length) {
         const warn = document.createElement('p');
         warn.className = 'small warn';
@@ -411,12 +568,13 @@ export function openSettingsSnapshotDialog({
   });
 
   const exportDefaultsBtn = mkBtn('Скачать конфиг JSON', () => {
-    const payload = parsedSnapshot
+    const resolved = parsedSnapshot ? resolveForMode(parsedSnapshot) : null;
+    const payload = resolved
       ? buildSettingsSnapshot({
           ...currentSettings,
-          ...(parsedSnapshot.general || {}),
-          appearance: parsedSnapshot.appearance || currentSettings.appearance
-        }, { scope: parsedSnapshot.scope, status: 'saved' })
+          ...(resolved.general || {}),
+          appearance: resolved.appearance || currentSettings.appearance
+        }, { scope: resolved.scope, status: 'saved' })
       : buildSettingsSnapshot(currentSettings, { scope: 'all', status: getStatus() });
     download?.('weavy-credits-defaults.json', JSON.stringify(payload, null, 2));
   });
@@ -425,20 +583,21 @@ export function openSettingsSnapshotDialog({
 
   const applyBtn = mkBtn('Применить сейчас', async () => {
     if (!parsedSnapshot) return;
-    await onApply?.(parsedSnapshot);
+    await onApply?.(resolveForMode(parsedSnapshot));
     dialog.close();
   }, 'primary');
 
   const promoteBtn = mkBtn('Сделать по умолчанию', async () => {
     if (!parsedSnapshot) return;
-    await onPromoteDefaults?.(parsedSnapshot);
+    await onPromoteDefaults?.(resolveForMode(parsedSnapshot));
     dialog.close();
   });
 
   const savePresetBtn = mkBtn('Сохранить как пресет', async () => {
     if (!parsedSnapshot?.appearance) return;
+    const resolved = resolveForMode(parsedSnapshot);
     const name = presetName.value.trim() || ('Пресет ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }));
-    await onSavePreset?.(name, parsedSnapshot.appearance);
+    await onSavePreset?.(name, resolved.appearance);
     dialog.close();
   });
 
@@ -456,7 +615,7 @@ export function openSettingsSnapshotDialog({
   }, { once: true });
 
   area.addEventListener('input', validate);
-  dialog.append(head, intro, toolbar, area, validationBox, presetRow, footer);
+  dialog.append(head, intro, toolbar, modeCtrl.el, area, validationBox, presetRow, footer);
   document.body.append(dialog);
   validate();
   dialog.showModal();
@@ -464,12 +623,13 @@ export function openSettingsSnapshotDialog({
   return dialog;
 }
 
-export function promoteToUserDefaults(settings, parsed = null) {
-  const source = parsed
+export function promoteToUserDefaults(settings, parsed = null, mode = 'merge') {
+  const patch = parsed ? resolveSnapshotPatch(parsed, settings, parsed.mode || mode) : null;
+  const source = patch
     ? {
         ...settings,
-        ...(parsed.general || {}),
-        appearance: parsed.appearance || settings.appearance
+        ...patch,
+        appearance: patch.appearance || settings.appearance
       }
     : settings;
   const snap = buildSettingsSnapshot(source, { scope: 'all', status: 'saved' });

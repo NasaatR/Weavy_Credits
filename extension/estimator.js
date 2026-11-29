@@ -152,3 +152,97 @@ export function summarizePlanItems(items, moneySettings = {}) {
     money: priced ? money(central, moneySettings) : { usd: null, rub: null }
   };
 }
+
+export const BUILTIN_ESTIMATOR_TEMPLATES = Object.freeze([
+  {
+    id: 'tpl-builtin-storyboard',
+    name: 'Раскадровка (12 кадр.)',
+    builtin: true,
+    items: [
+      { model: 'Gemini 3.1 Flash (Nano Banana 2)', count: 8, parameters: {} },
+      { model: 'Seedream V5 Edit', count: 4, parameters: {} }
+    ]
+  },
+  {
+    id: 'tpl-builtin-i2v',
+    name: 'Кадры + видео (6×)',
+    builtin: true,
+    items: [
+      { model: 'Seedream V5 Edit', count: 4, parameters: {} },
+      { model: 'Kling 2.1 Standard', count: 4, parameters: {} },
+      { model: 'Recraft Crisp Upscale', count: 2, parameters: {} }
+    ]
+  },
+  {
+    id: 'tpl-builtin-final',
+    name: 'Финал + апскейл (6×)',
+    builtin: true,
+    items: [
+      { model: 'ChatGPT Images 2.0', count: 6, parameters: { quality: 'high' } },
+      { model: 'Recraft Crisp Upscale', count: 6, parameters: {} }
+    ]
+  }
+]);
+
+export function buildPlanFromTemplate(template, { rates = [], mappings = {}, moneySettings = {} } = {}) {
+  const items = Array.isArray(template?.items) ? template.items : [];
+  return items.map((item, idx) => {
+    const count = Number.isFinite(Number(item.count)) && Number(item.count) >= 1 ? Math.round(Number(item.count)) : 1;
+    const parameters = item.parameters && typeof item.parameters === 'object' ? { ...item.parameters } : {};
+    return {
+      id: (typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `plan-${Date.now()}-${idx}`),
+      model: item.model,
+      count,
+      parameters,
+      estimate: estimateBatch({
+        model: item.model,
+        count,
+        parameters,
+        rates,
+        mappings,
+        moneySettings
+      })
+    };
+  });
+}
+
+export function computeBudgetImpact({
+  budget,
+  spentCredits = 0,
+  spentMaxCredits = spentCredits,
+  plannedCentral = 0,
+  plannedMax = plannedCentral,
+  alertPercent = 80,
+  moneySettings = {}
+}) {
+  if (typeof budget !== 'number' || !Number.isFinite(budget) || budget < 0) {
+    return { hasBudget: false };
+  }
+  const safeSpent = Number.isFinite(spentCredits) && spentCredits >= 0 ? spentCredits : 0;
+  const safeSpentMax = Number.isFinite(spentMaxCredits) && spentMaxCredits >= safeSpent ? spentMaxCredits : safeSpent;
+  const safePlan = Number.isFinite(plannedCentral) && plannedCentral >= 0 ? plannedCentral : 0;
+  const safePlanMax = Number.isFinite(plannedMax) && plannedMax >= safePlan ? plannedMax : safePlan;
+  const projectedCredits = safeSpent + safePlan;
+  const projectedMax = safeSpentMax + safePlanMax;
+  const currentPct = budget > 0 ? Math.round(safeSpent / budget * 100) : (safeSpent > 0 ? 100 : 0);
+  const projectedPct = budget > 0 ? Math.round(projectedCredits / budget * 100) : (projectedCredits > 0 ? 100 : 0);
+  const remaining = budget - projectedCredits;
+  const threshold = Number.isFinite(alertPercent) ? Math.max(1, Math.min(100, alertPercent)) : 80;
+  let level = 'ok';
+  if (projectedCredits > budget) level = 'over';
+  else if (projectedMax > budget || projectedPct >= threshold) level = 'warn';
+  return {
+    hasBudget: true,
+    budget,
+    spentCredits: safeSpent,
+    plannedCredits: safePlan,
+    projectedCredits,
+    projectedMax,
+    currentPct,
+    projectedPct,
+    remaining,
+    level,
+    threshold,
+    money: money(Math.max(0, remaining), moneySettings)
+  };
+}

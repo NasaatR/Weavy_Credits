@@ -12,7 +12,16 @@ import {
   openSettingsSnapshotDialog,
   promoteToUserDefaults
 } from './settings-snapshot.js';
-import {estimateBatch, extractEntryParameters, summarizePlanItems} from './estimator.js';
+import {
+  estimateBatch,
+  extractEntryParameters,
+  summarizePlanItems,
+  BUILTIN_ESTIMATOR_TEMPLATES,
+  buildPlanFromTemplate,
+  computeBudgetImpact
+} from './estimator.js';
+import {APPEARANCE} from './appearance.js';
+import {openCommandPalette} from './command-palette.js';
 import {modelPicker, closeActivePicker} from './model-picker.js';
 import {availableModels, modelValue} from './model-list.js';
 import {VERSION} from './version.js';
@@ -55,7 +64,12 @@ let rowPageKey = '', rowPageLimit = 150, catalogPageKey = '', catalogPageLimit =
 let displayState, displayModels = new WeakMap(), summaryState, summarySelection, summaryValue;
 
 // Ephemeral pre-flight batch estimator state (strictly separate from historical runs).
-let estimatorOpen = false, estimatorModel = '', estimatorCount = 1, estimatorParams = {}, planItems = [];
+let estimatorOpen = false, estimatorModel = '', estimatorSearch = '', estimatorCount = 1, estimatorParams = {}, planItems = [];
+const persistEstimatorPlan = () => {
+  try {
+    chrome.storage?.session?.set?.({ estimatorPlan: planItems })?.catch?.(() => {});
+  } catch {}
+};
 
 const numberFormats = new Map();
 const fmt = (v, max = 2) => {
@@ -133,15 +147,26 @@ async function rpc(m) {
   if (r?.error) throw Error(r.error);
   return r;
 }
+function bindDialogReturnFocus(d, opener) {
+  d.addEventListener('close', () => {
+    if (opener && opener.isConnected && !document.querySelector('dialog[open]')) {
+      opener.focus?.({ preventScroll: true });
+    }
+  }, { once: true });
+}
 function ask(title, description) {
   return new Promise(resolve => {
-    const d = $('#confirmDialog');
+    const d = $('#confirmDialog'), opener = document.activeElement;
     $('#confirmTitle').textContent = title;
     $('#confirmText').textContent = description;
-    const done = v => { d.close(); resolve(v); };
+    let settled = false;
+    const finish = v => { if (settled) return; settled = true; resolve(v); };
+    const done = v => { d.close(); finish(v); };
     $('#confirmCancel').onclick = () => done(false);
     $('#confirmYes').onclick = () => done(true);
-    d.oncancel = () => resolve(false);
+    d.oncancel = () => finish(false);
+    d.addEventListener('close', () => finish(false), { once: true });
+    bindDialogReturnFocus(d, opener);
     if (!d.open) d.showModal();
   });
 }
@@ -632,18 +657,32 @@ function filePicker() {
 
 function saveSet() {
   if (!selected.size) return toast('Сначала выберите файлы.');
-  const d = $('#rateDialog');
+  const d = $('#rateDialog'), opener = document.activeElement;
   $('#dialog-title').textContent = 'Сохранить набор';
   $('#rateBody').replaceChildren();
   const name = input('setname', 'Набор файлов');
   $('#rateBody').append(field('Название набора', name), el('div', { class: 'dialog-footer' }, btn('Отмена', () => d.close()), btn('Сохранить', async () => { await mutate({ type: 'set', name: name.value, files: [...selected] }); d.close(); }, 'primary')));
+  bindDialogReturnFocus(d, opener);
   d.showModal();
 }
 
 function budgetEditor(value) {
   const i = input('budget', value, 'number', { min: 0, step: 'any', placeholder: 'Не задан' });
   return el('div', {}, field('Бюджет выбранных файлов, кредиты', i), actions(
-    btn('Сохранить бюджет', () => mutate({ type: 'budget', files: [...selected], amount: i.value === '' ? null : Number(i.value) }), 'primary'),
+    btn('Сохранить бюджет', () => {
+      if (i.value.trim() !== '') {
+        const n = Number(i.value.replace(',', '.'));
+        if (!Number.isFinite(n) || n < 0) {
+          i.setAttribute('aria-invalid', 'true');
+          toast('Бюджет должен быть неотрицательным числом.', 'error');
+          return;
+        }
+        i.removeAttribute('aria-invalid');
+        return mutate({ type: 'budget', files: [...selected], amount: n });
+      }
+      i.removeAttribute('aria-invalid');
+      return mutate({ type: 'budget', files: [...selected], amount: null });
+    }, 'primary'),
     ...(value !== undefined ? [btn('Убрать бюджет', () => mutate({ type: 'budget', files: [...selected], amount: null }))] : [])
   ));
 }
@@ -666,18 +705,121 @@ function estimatorSection(allModels, ms) {
   const pricedModels = allModels.filter(e => e.kind !== 'unknown' || state.rates.some(t => canonicalModelName(t.model) === modelValue(e)));
   if (!estimatorModel && pricedModels.length) estimatorModel = modelValue(pricedModels[0]);
 
+  const badgeCount = el('span', { class: 'file-selection-count' }, planItems.length ? `${planItems.length} поз.` : 'план');
   const card = el('details', { class: 'card estimator-card', ...(estimatorOpen ? { open: '' } : {}) },
-    el('summary', {}, '🧮 Калькулятор сметы до запуска', el('span', { class: 'file-selection-count' }, planItems.length ? `${planItems.length} поз.` : 'план'))
+    el('summary', {}, '🧮 Калькулятор сметы до запуска', badgeCount)
   );
   card.addEventListener('toggle', () => estimatorOpen = card.open);
 
-  const select = el('select', { name: 'estimatorModel', 'aria-label': 'Модель для сметы' },
-    ...pricedModels.slice(0, 300).map(e => el('option', { value: modelValue(e) }, e.name))
-  );
-  if (estimatorModel && pricedModels.some(e => modelValue(e) === estimatorModel)) select.value = estimatorModel;
+  const modelSearch = input('estimatorSearch', estimatorSearch, 'search', {
+    placeholder: 'Быстрый фильтр модели для сметы…',
+    'aria-label': 'Фильтр моделей для сметы'
+  });
+
+  const select = el('select', { name: 'estimatorModel', 'aria-label': 'Модель для сметы' });
+  const fillModelOptions = () => {
+    const q = estimatorSearch.trim().toLowerCase(), qId = modelIdentity(q);
+    const filtered = pricedModels.filter(e => {
+      if (!q) return true;
+      const hay = (e.name + ' ' + modelValue(e) + ' ' + (e.aliases || []).join(' ')).toLowerCase();
+      return hay.includes(q) || (qId && modelIdentity(hay).includes(qId));
+    });
+    const list = filtered.slice(0, 300);
+    if (estimatorModel && !list.some(e => modelValue(e) === estimatorModel)) {
+      const currentEntry = pricedModels.find(e => modelValue(e) === estimatorModel);
+      if (currentEntry && !q) list.unshift(currentEntry);
+      else if (list.length) estimatorModel = modelValue(list[0]);
+    }
+    select.replaceChildren(...list.map(e => el('option', { value: modelValue(e) }, e.name)));
+    if (estimatorModel && list.some(e => modelValue(e) === estimatorModel)) select.value = estimatorModel;
+  };
+  fillModelOptions();
+
+  // Up to 4 priced models actively used in the currently selected Weavy files.
+  const projectModelNames = [];
+  const seenProj = new Set();
+  for (const r of selectedRuns()) {
+    const m = modelOf(r);
+    if (!m || m === 'Модель неизвестна' || seenProj.has(m)) continue;
+    if (pricedModels.some(e => modelValue(e) === m)) {
+      seenProj.add(m);
+      projectModelNames.push(m);
+      if (projectModelNames.length >= 4) break;
+    }
+  }
+
+  const projectChips = projectModelNames.length
+    ? el(
+        'div',
+        { class: 'estimator-quick-row' },
+        el('span', { class: 'small muted' }, 'Из проекта:'),
+        el('div', { class: 'preset-pills' }, ...projectModelNames.map(m => {
+          const chip = el('button', {
+            type: 'button',
+            class: 'preset-pill' + (estimatorModel === m ? ' is-active' : ''),
+            title: m
+          }, middleTruncate(m, 26));
+          chip.onclick = () => {
+            estimatorModel = m;
+            estimatorSearch = '';
+            modelSearch.value = '';
+            fillModelOptions();
+            estimatorParams = {};
+            buildParams();
+            paintResult();
+            for (const c of chip.parentElement.children) {
+              c.classList.toggle('is-active', c === chip);
+            }
+          };
+          return chip;
+        }))
+      )
+    : null;
+
+  const templateRow = el('div', { class: 'estimator-templates' });
+  const paintTemplates = () => {
+    templateRow.replaceChildren();
+    const customTpls = state.settings.estimatorTemplates || [];
+    const pills = el('div', { class: 'preset-pills', role: 'group', 'aria-label': 'Шаблоны сметы' });
+    for (const tpl of BUILTIN_ESTIMATOR_TEMPLATES) {
+      const b = el('button', { type: 'button', class: 'preset-pill' }, tpl.name);
+      b.onclick = () => {
+        planItems = buildPlanFromTemplate(tpl, { rates: state.rates, mappings: state.mappings, moneySettings: ms });
+        persistEstimatorPlan();
+        paintPlan();
+      };
+      pills.append(b);
+    }
+    for (const tpl of customTpls) {
+      const chip = el('span', { class: 'custom-preset-chip' });
+      const b = el('button', { type: 'button', class: 'preset-pill' }, tpl.name);
+      b.onclick = () => {
+        planItems = buildPlanFromTemplate(tpl, { rates: state.rates, mappings: state.mappings, moneySettings: ms });
+        persistEstimatorPlan();
+        paintPlan();
+      };
+      const del = el('button', {
+        type: 'button',
+        class: 'preset-del-btn',
+        title: `Удалить шаблон «${tpl.name}»`,
+        'aria-label': `Удалить шаблон ${tpl.name}`
+      }, '×');
+      del.onclick = async () => {
+        const next = customTpls.filter(x => x.id !== tpl.id);
+        await rpc({ type: 'settings', settings: { estimatorTemplates: next } });
+        state.settings.estimatorTemplates = next;
+        paintTemplates();
+      };
+      chip.append(b, del);
+      pills.append(chip);
+    }
+    templateRow.append(el('span', { class: 'small muted' }, 'Шаблоны сметы:'), pills);
+  };
+  paintTemplates();
 
   const paramHost = el('div', { class: 'estimator-params' });
   const resultBox = el('div', { class: 'money-result', 'aria-live': 'polite' });
+  const budgetImpactBox = el('div', { class: 'estimator-budget-wrap' });
   const planList = el('div', { class: 'estimator-plan-list' });
   const copyStatus = el('span', { class: 'small muted snapshot-copy-status', role: 'status', 'aria-live': 'polite' });
 
@@ -737,6 +879,47 @@ function estimatorSection(allModels, ms) {
     estimatorParams = nextParams;
   };
 
+  let latestEst = null;
+
+  const paintBudgetImpact = () => {
+    budgetImpactBox.replaceChildren();
+    const budgetKey = key(...[...selected].sort()), budget = state.budgets?.[budgetKey];
+    if (budget === undefined) return;
+    const sum = summary();
+    const planTotal = planItems.length ? summarizePlanItems(planItems, ms) : null;
+    const plannedCentral = planTotal ? planTotal.central : (latestEst?.kind === 'estimate' ? latestEst.central : 0);
+    const plannedMax = planTotal ? planTotal.max : (latestEst?.kind === 'estimate' ? latestEst.max : 0);
+    const impact = computeBudgetImpact({
+      budget,
+      spentCredits: sum.actual + sum.estimateCentral,
+      spentMaxCredits: sum.actual + sum.estimateMax,
+      plannedCentral,
+      plannedMax,
+      alertPercent: state.settings.budgetAlertPercent ?? 80,
+      moneySettings: ms
+    });
+    if (!impact.hasBudget) return;
+    const fillPct = Math.min(100, Math.max(0, impact.projectedPct));
+    const currentFill = Math.min(100, Math.max(0, impact.currentPct));
+    const msg = impact.level === 'over'
+      ? `⛔ Превысит бюджет на ${fmt(Math.abs(impact.remaining))} кр.`
+      : impact.level === 'warn'
+        ? `⚠️ Достигнет ${impact.projectedPct}% бюджета (порог ${impact.threshold}%)`
+        : `✓ После сметы останется ≈ ${fmt(impact.remaining)} кр.`;
+    budgetImpactBox.append(el(
+      'div',
+      { class: `budget small is-${impact.level}` },
+      el('div', { class: 'budget-head' },
+        el('strong', {}, `Прогноз бюджета: ${fmt(impact.projectedCredits)} / ${fmt(impact.budget)} кр.`),
+        el('span', { class: 'budget-pct' }, `${impact.currentPct}% → ${impact.projectedPct}%`)
+      ),
+      el('div', { class: 'budget-bar', role: 'progressbar', 'aria-valuenow': String(fillPct), 'aria-valuemin': '0', 'aria-valuemax': '100' },
+        el('i', { style: `width:${fillPct}%`, 'data-base-pct': String(currentFill) })
+      ),
+      el('p', { class: 'budget-status' }, msg)
+    ));
+  };
+
   const paintResult = () => {
     const est = estimateBatch({
       model: estimatorModel,
@@ -746,9 +929,11 @@ function estimatorSection(allModels, ms) {
       mappings: state.mappings,
       moneySettings: ms
     });
+    latestEst = est;
     resultBox.replaceChildren();
     if (est.kind === 'unknown') {
       resultBox.append(el('strong', {}, 'Тариф не определён'), el('p', { class: 'small muted' }, est.reason));
+      paintBudgetImpact();
       return est;
     }
     const isRange = est.min !== est.max;
@@ -760,15 +945,50 @@ function estimatorSection(allModels, ms) {
         ' · предварительная смета по каталогу'
       )
     );
+    paintBudgetImpact();
     return est;
   };
 
+  const recalcItem = (item, nextCount) => {
+    const count = Math.max(1, Math.min(10000, Math.round(nextCount)));
+    item.count = count;
+    item.estimate = estimateBatch({
+      model: item.model,
+      count,
+      parameters: item.parameters,
+      rates: state.rates,
+      mappings: state.mappings,
+      moneySettings: ms
+    });
+    persistEstimatorPlan();
+    paintPlan();
+  };
+
   const paintPlan = () => {
+    badgeCount.textContent = planItems.length ? `${planItems.length} поз.` : 'план';
     planList.replaceChildren();
-    if (!planItems.length) return;
+    if (!planItems.length) {
+      paintBudgetImpact();
+      return;
+    }
     const total = summarizePlanItems(planItems, ms);
     for (const item of planItems) {
       const paramStr = Object.entries(item.parameters || {}).map(([k, v]) => `${k}: ${v}`).join(', ');
+      const minus = btn('−', () => recalcItem(item, item.count - 1), 'reset-icon-btn');
+      minus.title = 'Уменьшить количество на 1';
+      minus.setAttribute('aria-label', `Уменьшить ${item.model}`);
+      minus.disabled = item.count <= 1;
+      const plus = btn('+', () => recalcItem(item, item.count + 1), 'reset-icon-btn');
+      plus.title = 'Увеличить количество на 1';
+      plus.setAttribute('aria-label', `Увеличить ${item.model}`);
+      const del = btn('×', () => {
+        planItems = planItems.filter(x => x.id !== item.id);
+        persistEstimatorPlan();
+        paintPlan();
+      }, 'reset-icon-btn');
+      del.title = `Удалить ${item.model} из сметы`;
+      del.setAttribute('aria-label', `Удалить ${item.model} из сметы`);
+
       planList.append(el(
         'div',
         { class: 'plan-item' },
@@ -776,7 +996,7 @@ function estimatorSection(allModels, ms) {
           el('strong', {}, `${item.count}× ${item.model}`),
           el('span', { class: 'small muted' }, (paramStr ? paramStr + ' · ' : '') + (item.estimate.kind === 'estimate' ? `${fmt(item.estimate.central)} кр.` : 'нет цены'))
         ),
-        btn('×', () => { planItems = planItems.filter(x => x.id !== item.id); paintPlan(); }, 'reset-icon-btn')
+        el('div', { class: 'plan-item-controls' }, minus, plus, del)
       ));
     }
     planList.append(el(
@@ -788,6 +1008,22 @@ function estimatorSection(allModels, ms) {
         `позиций: ${total.count}` + (total.unknown ? ` · без цены: ${total.unknown}` : '')
       )
     ));
+    const tplName = input('estimatorTplName', '', 'text', { placeholder: 'Название шаблона…', maxlength: 60, 'aria-label': 'Название шаблона сметы' });
+    const saveTplBtn = btn('+ Шаблон', async () => {
+      const name = tplName.value.trim() || ('Смета ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }));
+      const nextTpl = {
+        id: 'tpl-' + (typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : Date.now()),
+        name,
+        items: planItems.map(i => ({ model: i.model, count: i.count, parameters: i.parameters || {} }))
+      };
+      const estimatorTemplates = [...(state.settings.estimatorTemplates || []), nextTpl].slice(-20);
+      await rpc({ type: 'settings', settings: { estimatorTemplates } });
+      state.settings.estimatorTemplates = estimatorTemplates;
+      tplName.value = '';
+      paintTemplates();
+      copyStatus.dataset.state = 'ok';
+      copyStatus.textContent = `✓ Шаблон «${name}» сохранён`;
+    });
     const copyPlanBtn = el('button', { type: 'button' }, 'Копировать смету');
     copyPlanBtn.onclick = copyTextWithFallback({
       getText: async () => {
@@ -801,14 +1037,36 @@ function estimatorSection(allModels, ms) {
       dialogTitle: 'Смета расхода',
       okMessage: '✓ Смета скопирована'
     });
-    planList.append(actions(copyPlanBtn, btn('Очистить смету', () => { planItems = []; paintPlan(); })), copyStatus);
+    planList.append(
+      el('div', { class: 'preset-save-row' }, tplName, saveTplBtn),
+      actions(copyPlanBtn, btn('Очистить смету', () => { planItems = []; persistEstimatorPlan(); paintPlan(); })),
+      copyStatus
+    );
+    paintBudgetImpact();
   };
 
+  modelSearch.oninput = () => {
+    const prev = estimatorModel;
+    estimatorSearch = modelSearch.value;
+    fillModelOptions();
+    if (estimatorModel !== prev) {
+      estimatorParams = {};
+      buildParams();
+      paintResult();
+    }
+  };
   select.onchange = () => { estimatorModel = select.value; estimatorParams = {}; buildParams(); paintResult(); };
 
   const addBtn = btn('+ В смету', () => {
     const est = paintResult();
-    planItems.push({ id: crypto.randomUUID(), model: estimatorModel, count: estimatorCount, parameters: { ...estimatorParams }, estimate: est });
+    planItems.push({
+      id: typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : 'plan-' + Date.now() + '-' + planItems.length,
+      model: estimatorModel,
+      count: estimatorCount,
+      parameters: { ...estimatorParams },
+      estimate: est
+    });
+    persistEstimatorPlan();
     paintPlan();
   }, 'primary');
 
@@ -818,12 +1076,16 @@ function estimatorSection(allModels, ms) {
 
   card.append(
     el('p', { class: 'small muted' }, 'Предварительный расчёт стоимости планируемой серии до запуска. Не смешивается с историей списаний.'),
+    templateRow,
+    ...(projectChips ? [projectChips] : []),
+    field('Поиск модели для сметы', modelSearch),
     field('Модель', select),
     paramHost,
     countCtrl.el,
     resultBox,
     actions(addBtn),
-    planList
+    planList,
+    budgetImpactBox
   );
   return card;
 }
@@ -1036,17 +1298,30 @@ function renderSettings() {
 
   const generalStatus = el('p', { class: 'appearance-status', role: 'status', 'aria-live': 'polite' }, 'Изменения основных настроек сохраняются автоматически.');
 
+  let saveBusy = false;
+  let saveQueued = false;
+  let pendingPatch = {};
+
   const commitPatch = async patch => {
     clearTimeout(saveTimer);
     Object.assign(draft, patch);
+    Object.assign(pendingPatch, patch);
     const seq = ++saveSeq;
+    if (saveBusy) {
+      saveQueued = true;
+      return;
+    }
+    saveBusy = true;
+    saveQueued = false;
+    const toSend = { ...pendingPatch };
+    pendingPatch = {};
     generalStatus.dataset.state = 'saving';
     generalStatus.textContent = 'Сохранение…';
     try {
-      await rpc({ type: 'settings', settings: patch });
-      Object.assign(state.settings, cleanSettings({ ...state.settings, ...patch }));
-      for (const k of Object.keys(patch)) delete draft[k];
+      await rpc({ type: 'settings', settings: toSend });
       if (seq === saveSeq) {
+        Object.assign(state.settings, cleanSettings({ ...state.settings, ...toSend }));
+        for (const k of Object.keys(toSend)) delete draft[k];
         generalStatus.dataset.state = 'ok';
         generalStatus.textContent = '✓ Сохранено';
       }
@@ -1054,6 +1329,13 @@ function renderSettings() {
       if (seq === saveSeq) {
         generalStatus.dataset.state = 'error';
         generalStatus.textContent = 'Ошибка сохранения: ' + e.message;
+      }
+    } finally {
+      saveBusy = false;
+      if (saveQueued || Object.keys(pendingPatch).length) {
+        const queued = pendingPatch;
+        pendingPatch = {};
+        commitPatch(queued);
       }
     }
   };
@@ -1280,6 +1562,7 @@ function renderSettings() {
     form,
     ...appearanceSections(s, {
       el, btn, field, input, actions, download,
+      onRefresh: () => render(),
       save: async value => {
         await rpc({ type: 'settings', settings: { appearance: value } });
         state.settings.appearance = value;
@@ -1329,7 +1612,7 @@ async function importCatalog() {
 const unitLabel = u => ({ run: 'запуск', result: 'результат', second: 'секунда', inputTokens: 'входные токены', outputTokens: 'выходные токены', inputCount: 'входные материалы' }[u] || u);
 
 function openRate(model) {
-  const d = $('#rateDialog'), body = $('#rateBody');
+  const d = $('#rateDialog'), body = $('#rateBody'), opener = document.activeElement;
   body.replaceChildren(el('h3', {}, 'Взять тариф из каталога'));
   const modelInput = input('model', model || '', 'text', { placeholder: 'Точное название модели' });
   const search = input('catalogSearch', '', 'search', { placeholder: 'Поиск: Seedream, Nano Banana, Kling…' });
@@ -1376,6 +1659,7 @@ function openRate(model) {
     btn('Создать свой тариф', () => openCustom(modelInput.value || select.value)),
     actions(btn('Импортировать каталог JSON', async () => { await importCatalog(); openRate(modelInput.value); }))
   );
+  bindDialogReturnFocus(d, opener);
   if (!d.open) d.showModal();
 }
 
@@ -1496,7 +1780,7 @@ function moneyControls(s, { onChange } = {}) {
 }
 
 function openCustom(model, old = null) {
-  const d = $('#rateDialog'), body = $('#rateBody'), today = new Date().toISOString().slice(0, 16);
+  const d = $('#rateDialog'), body = $('#rateBody'), opener = document.activeElement, today = new Date().toISOString().slice(0, 16);
   const builtin = catalogEntry(model) || availableModels(state).find(e => modelValue(e) === model);
   $('#dialog-title').textContent = old ? '✏️ Изменить цену модели' : '✏️ Своя цена модели';
   body.replaceChildren();
@@ -1548,6 +1832,7 @@ function openCustom(model, old = null) {
     } catch (err) { toast(err.message); }
   };
   body.append(form);
+  bindDialogReturnFocus(d, opener);
   if (!d.open) d.showModal();
 }
 
@@ -1619,7 +1904,7 @@ function appendNativeData() {
   main.append(el('details', {}, el('summary', {}, 'Доступность старой истории'), el('p', { class: 'small muted' }, 'Наблюдалось записей nodeRuns: ' + pending.length + '. Ссылок на пакеты в файлах: ' + refs.length + '. Полнота истории не подтверждена. Повторная загрузка той же записи не удваивает число запусков.'), el('p', { class: 'small muted' }, 'Если в отчёте появились запуски, но кредиты остаются неизвестными, пришлите новую диагностику после просмотра старого результата или истории в Weavy. Она покажет поля, которые первая версия пропускала.')));
 }
 
-$('#theme').onclick = () => {
+const toggleTheme = () => {
   if (!state) return;
   const light = !document.body.classList.contains('light');
   return mutate({
@@ -1636,6 +1921,85 @@ $('#theme').onclick = () => {
   }).catch(e => toast(e.message));
 };
 
+$('#theme').onclick = toggleTheme;
+
+function buildPaletteCommands() {
+  const cmds = [
+    { id: 'nav-report', group: 'Навигация', title: 'Отчёт по расходам', subtitle: 'Сводка, бюджет и ноды', shortcut: '1', keywords: 'report отчёт сводка', run: () => { view = 'report'; render(); } },
+    { id: 'nav-catalog', group: 'Навигация', title: 'Тарифы моделей и калькулятор сметы', subtitle: 'Цены моделей и смета до запуска', shortcut: '2', keywords: 'catalog смета тарифы калькулятор', run: () => { view = 'catalog'; render(); } },
+    { id: 'nav-settings', group: 'Навигация', title: 'Настройки и оформление', subtitle: 'Монохром, слайдеры, тарифы, пресеты', shortcut: '3', keywords: 'settings настройки оформление', run: () => { view = 'settings'; render(); } },
+    { id: 'nav-data', group: 'Навигация', title: 'Данные и диагностика', subtitle: 'Импорт, экспорт, схемы Weavy', shortcut: '4', keywords: 'data данные диагностика импорт', run: () => { view = 'data'; render(); } },
+    { id: 'act-estimator', group: 'Смета и расчёт', title: 'Открыть калькулятор сметы до запуска', subtitle: 'Расчёт серии генераций до старта', keywords: 'estimator смета план', run: () => { view = 'catalog'; estimatorOpen = true; render(); document.querySelector('.estimator-card')?.scrollIntoView?.({ block: 'nearest' }); } }
+  ];
+
+  if (!state) return cmds;
+
+  cmds.push(
+    { id: 'act-theme', group: 'Быстрые переключатели', title: document.body.classList.contains('light') ? 'Включить тёмную тему' : 'Включить светлую тему', subtitle: 'Строгая палитра R=G=B', keywords: 'theme тема светлая тёмная dark light', run: () => toggleTheme() },
+    { id: 'act-dock', group: 'Быстрые переключатели', title: state.settings.dock ? 'Скрыть плавающий док в Weavy' : 'Показать плавающий док в Weavy', subtitle: 'Виджет поверх app.weavy.ai', keywords: 'dock док панель виджет', run: () => mutate({ type: 'settings', settings: { dock: !state.settings.dock } }) },
+    { id: 'act-usd', group: 'Быстрые переключатели', title: (state.settings.showUsd ? 'Скрыть' : 'Показать') + ' USD в доке', keywords: 'usd доллар', run: () => mutate({ type: 'settings', settings: { showUsd: !state.settings.showUsd } }) },
+    { id: 'act-rub', group: 'Быстрые переключатели', title: (state.settings.showRub ? 'Скрыть' : 'Показать') + ' RUB в доке', keywords: 'rub рубль', run: () => mutate({ type: 'settings', settings: { showRub: !state.settings.showRub } }) }
+  );
+
+  for (const p of [...APPEARANCE.presets, ...APPEARANCE.sanitizePresets(state.settings.customPresets)]) {
+    cmds.push({
+      id: 'preset-' + p.id,
+      group: 'Пресеты дока',
+      title: 'Пресет дока: ' + p.name,
+      subtitle: p.id.startsWith('custom-') ? 'Пользовательский стиль' : 'Встроенный пресет',
+      keywords: 'preset пресет стиль ' + p.name,
+      run: () => {
+        const nextApp = { ...APPEARANCE.snapshot(state.settings.appearance) };
+        if (p.id.startsWith('custom-')) Object.assign(nextApp, p.values);
+        else for (const k of APPEARANCE.dockKeys) nextApp[k] = p.values[k];
+        return mutate({ type: 'settings', settings: { appearance: nextApp } }).then(() => toast(`Применён пресет «${p.name}».`));
+      }
+    });
+  }
+
+  for (const [fk, f] of Object.entries(state.files).slice(0, 12)) {
+    cmds.push({
+      id: 'file-' + fk,
+      group: 'Проекты Weavy',
+      title: middleTruncate(f.name || f.fileId, 38),
+      subtitle: (selected.has(fk) ? 'Выбран · ' : '') + f.workspaceId,
+      keywords: 'file проект файл ' + (f.name || f.fileId),
+      run: () => { selected = new Set([fk]); view = 'report'; render(); }
+    });
+  }
+
+  for (const tpl of [...BUILTIN_ESTIMATOR_TEMPLATES, ...(state.settings.estimatorTemplates || [])]) {
+    cmds.push({
+      id: 'est-tpl-' + tpl.id,
+      group: 'Шаблоны сметы',
+      title: 'Загрузить смету: ' + tpl.name,
+      subtitle: `${tpl.items.length} шаг(ов)`,
+      keywords: 'template шаблон смета ' + tpl.name,
+      run: () => {
+        planItems = buildPlanFromTemplate(tpl, { rates: state.rates, mappings: state.mappings, moneySettings: moneySettings() });
+        persistEstimatorPlan();
+        estimatorOpen = true;
+        view = 'catalog';
+        render();
+      }
+    });
+  }
+
+  cmds.push(
+    { id: 'act-copy-summary', group: 'Действия', title: 'Копировать сводку отчёта', subtitle: 'Текст с кредитами, USD и RUB', keywords: 'copy summary сводка', run: () => copySummary() },
+    { id: 'act-audit', group: 'Действия', title: 'Скачать проверку расчёта (JSON)', subtitle: 'Полный аудит без приватных промптов', keywords: 'audit аудит проверка', run: () => exportPricingAudit() },
+    { id: 'act-import-snap', group: 'Действия', title: 'Вставить / импорт снимка настроек', subtitle: 'JSON diff и сохранение по умолчанию', keywords: 'snapshot import paste снимок импорт', run: () => { view = 'settings'; render(); [...document.querySelectorAll('button')].find(b => b.textContent === 'Вставить / импорт')?.click(); } },
+    { id: 'act-fx', group: 'Действия', title: 'Обновить курс ЦБ (USD/RUB)', keywords: 'fx cbr курс цб', run: () => rpc({ type: 'refreshFx' }).then(() => load()).then(() => toast('Курс ЦБ обновлён.')) }
+  );
+
+  return cmds;
+}
+
+const cmdBtn = $('#commandPaletteBtn');
+if (cmdBtn) {
+  cmdBtn.onclick = () => openCommandPalette({ commands: buildPaletteCommands(), triggerEl: cmdBtn });
+}
+
 for (const [index, b] of navButtons.entries()) {
   b.onclick = () => { view = b.dataset.view; render(); };
   b.onkeydown = e => {
@@ -1649,11 +2013,22 @@ for (const [index, b] of navButtons.entries()) {
 }
 
 document.addEventListener?.('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K' || e.key === 'л' || e.key === 'Л')) {
+    if (document.querySelector('dialog[open]')) return;
+    e.preventDefault();
+    openCommandPalette({ commands: buildPaletteCommands(), triggerEl: document.activeElement });
+    return;
+  }
   if (document.querySelector('dialog[open]')) return;
   const target = e.target;
   const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+  if (e.key === '?' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    openCommandPalette({ commands: buildPaletteCommands(), triggerEl: document.activeElement });
+    return;
+  }
   if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    const search = document.querySelector('[name=filter], [name=catalogBrowse]');
+    const search = document.querySelector('[name=filter], [name=catalogBrowse], [name=estimatorSearch]');
     if (search) { e.preventDefault(); search.focus?.(); search.select?.(); }
     return;
   }
@@ -1691,6 +2066,10 @@ async function start() {
     const saved = await chrome.storage.session.get('view:' + tabId);
     view = saved['view:' + tabId] || view;
   }
+  try {
+    const savedPlan = await chrome.storage?.session?.get?.('estimatorPlan');
+    if (Array.isArray(savedPlan?.estimatorPlan)) planItems = savedPlan.estimatorPlan;
+  } catch {}
   if (!['report', 'catalog', 'settings', 'data'].includes(view)) view = 'report';
   await load();
 }

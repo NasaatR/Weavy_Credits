@@ -6,7 +6,7 @@ import {catalogEntries} from '../extension/pricing.js';
 import {initial,addRuns,cleanSettings,cleanRate,modelAssignmentKey} from '../extension/core.js';
 const {window,document}=parseHTML(fs.readFileSync(new URL('../extension/panel.html',import.meta.url),'utf8'));
 Object.assign(globalThis,{window,document,location:new URL('https://extension.test/panel.html?tab=5')});
-window.HTMLElement.prototype.showModal=function(){this.open=true;};window.HTMLElement.prototype.close=function(){this.open=false;};
+window.HTMLElement.prototype.showModal=function(){this.open=true;};window.HTMLElement.prototype.close=function(){this.open=false;this.dispatchEvent(new window.Event('close'));};
 Object.defineProperty(window.HTMLSelectElement.prototype,'value',{get(){return this.querySelector('option[selected]')?.value||this.querySelector('option')?.value||'';},set(value){for(const opt of this.querySelectorAll('option'))if(opt.value===value)opt.setAttribute('selected','');else opt.removeAttribute('selected');}});
 const state=initial(),messages=[],listeners=[],context={fileKey:'["w","f"]',url:'https://app.weavy.ai/fixture'};
 addRuns(state,[{workspaceId:'w',fileId:'f',runId:'r1',nodeId:'n1',fileName:'TEST file',nodeName:'Known node',model:'Known',status:'completed',createdAt:'2026-09-20T00:00:00Z',events:[{id:'tx1',kind:'debit',credits:100}]},{workspaceId:'w',fileId:'f',runId:'r2',nodeId:'n2',nodeName:'Unknown node',model:'Unknown',status:'completed',createdAt:'2026-09-20T00:00:00Z'},{workspaceId:'w',fileId:'f',runId:'r3',nodeId:'n3',model:'Estimated',status:'completed',createdAt:'2026-09-20T00:00:00Z'}]);
@@ -183,4 +183,69 @@ test('pre-flight estimator calculates batch cost and budget meter reflects thres
  await click('Данные');await click('Обновить');await click('Отчёт');
  const budgetInput=document.querySelector('[name=budget]');budgetInput.value='100';await click('Сохранить бюджет');
  const meter=document.querySelector('.budget');assert.ok(meter.classList.contains('is-warn'));assert.ok(meter.textContent.includes('90%'));
+});
+
+test('Wave 2: estimator templates, search filter, item steppers, budget guardrail, and negative budget validation work end-to-end',async()=>{
+ const budgetInput=document.querySelector('[name=budget]');
+ budgetInput.value='-25';await click('Сохранить бюджет');
+ assert.equal(budgetInput.getAttribute('aria-invalid'),'true');
+ assert.equal(state.budgets['["[\\"w\\",\\"f\\"]"]'],100);
+
+ await click('Тарифы моделей');
+ // Quick project chips include Recraft V3 from active file
+ const quickRow=document.querySelector('.estimator-quick-row');
+ assert.ok(quickRow && quickRow.textContent.includes('Recraft V3'));
+
+ // Budget guardrail inside estimator shows projected over-budget warning (90 spent + 30 planned = 120 / 100)
+ const estBudget=document.querySelector('.estimator-budget-wrap .budget');
+ assert.ok(estBudget && estBudget.classList.contains('is-over'));
+ assert.match(estBudget.textContent,/120 \/ 100/);
+
+ // Stepper increments item count cleanly and updates total + guardrail
+ const plusBtn=document.querySelector('.plan-item-controls button[aria-label^="Увеличить"]');
+ assert.ok(plusBtn);
+ plusBtn.click();await tick();
+ assert.ok(document.querySelector('.estimator-plan-list').textContent.includes('Итого по смете: 35'));
+
+ // Filter narrows estimator model select
+ const estSearch=document.querySelector('[name=estimatorSearch]');
+ estSearch.value='seedream v5 edit';estSearch.oninput();
+ assert.ok([...document.querySelectorAll('[name=estimatorModel] option')].some(o=>o.value==='Seedream V5 Edit'));
+
+ // Load built-in workflow template and save custom template
+ await click('Раскадровка (12 кадр.)');
+ assert.ok(document.querySelectorAll('.plan-item').length===2);
+ const tplInput=document.querySelector('[name=estimatorTplName]');
+ tplInput.value='Мой пайплайн';
+ await click('+ Шаблон');
+ assert.equal(state.settings.estimatorTemplates.length,1);
+ assert.equal(state.settings.estimatorTemplates[0].name,'Мой пайплайн');
+});
+
+test('Wave 2: command palette opens via topbar button or Ctrl+K, filters presets/views, and executes',async()=>{
+ const cmdBtn=document.querySelector('#commandPaletteBtn');
+ assert.ok(cmdBtn);
+ cmdBtn.click();await tick();
+ let dlg=document.querySelector('dialog.cmd-dialog');
+ assert.ok(dlg && dlg.open);
+ const input=dlg.querySelector('.cmd-input');
+ input.value='Glass';input.dispatchEvent(new window.Event('input',{bubbles:true}));
+ const enterEv=new window.Event('keydown',{bubbles:true});
+ enterEv.key='Enter';enterEv.preventDefault=()=>{};
+ input.dispatchEvent(enterEv);
+ await tick();
+ assert.equal(state.settings.appearance.dockBlur,18);
+ assert.equal(document.querySelector('dialog.cmd-dialog'),null);
+
+ // Ctrl+K opens palette and switches to Settings
+ const ctrlK=new window.Event('keydown',{bubbles:true});
+ ctrlK.key='k';ctrlK.ctrlKey=true;ctrlK.preventDefault=()=>{};
+ document.dispatchEvent(ctrlK);await tick();
+ dlg=document.querySelector('dialog.cmd-dialog');
+ assert.ok(dlg && dlg.open);
+ const i2=dlg.querySelector('.cmd-input');
+ i2.value='Настройки и оформление';i2.dispatchEvent(new window.Event('input',{bubbles:true}));
+ i2.dispatchEvent(enterEv);
+ await tick();
+ assert.ok(document.querySelector('#general-settings'));
 });

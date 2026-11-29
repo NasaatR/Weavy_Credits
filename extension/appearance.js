@@ -25,12 +25,60 @@
   const clamp255 = n => Math.max(0, Math.min(255, Math.round(n)));
   const toHex = (r, g, b) => '#' + [r, g, b].map(x => clamp255(x).toString(16).padStart(2, '0')).join('');
   const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const COLOR_KEYS = new Set(['accentColor', 'bgColor', 'settingsBgColor', 'settingsPanelColor', 'settingsAccentColor', 'dockBorderColor']);
+  const toLinear = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const fromLinear = c => {
+    const v = Math.max(0, Math.min(1, c));
+    return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * (v ** (1 / 2.4)) - 0.055));
+  };
+  const relativeLuminance = hex => {
+    const clean = parseColor(hex) || '#1e1e1e';
+    const [r, g, b] = rgb(clean).map(toLinear);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrastRatio = (hexA, hexB) => {
+    const l1 = relativeLuminance(hexA), l2 = relativeLuminance(hexB);
+    const [hi, lo] = l1 >= l2 ? [l1, l2] : [l2, l1];
+    return (hi + 0.05) / (lo + 0.05);
+  };
   const isNeutralGray = hex => {
     const c = parseColor(hex);
     if (!c) return false;
     const [r, g, b] = rgb(c);
     return r === g && g === b;
   };
+  function hexToOklch(hex) {
+    const parsed = parseColor(hex) || '#ffffff';
+    const [r, g, b] = rgb(parsed).map(toLinear);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    const L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+    const a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+    const bv = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+    const C = Math.hypot(a, bv);
+    const H = C < 0.0005 ? 0 : ((Math.atan2(bv, a) * 180 / Math.PI) + 360) % 360;
+    return {
+      l: +Math.max(0, Math.min(1, L)).toFixed(3),
+      c: C < 0.0005 ? 0 : +C.toFixed(3),
+      h: C < 0.0005 ? 0 : +H.toFixed(1)
+    };
+  }
+  function oklchToHex(L, C, H) {
+    const lVal = Math.max(0, Math.min(1, Number(L)));
+    const cVal = Math.max(0, Number(C));
+    const hRad = ((((Number(H) || 0) % 360) + 360) % 360) * Math.PI / 180;
+    const a = cVal * Math.cos(hRad);
+    const bv = cVal * Math.sin(hRad);
+    const l_ = lVal + 0.3963377774 * a + 0.2158037573 * bv;
+    const m_ = lVal - 0.1055613458 * a - 0.0638541728 * bv;
+    const s_ = lVal - 0.0894841775 * a - 1.2914855480 * bv;
+    const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+    const r = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+    const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+    const b = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+    return toHex(fromLinear(r), fromLinear(g), fromLinear(b));
+  }
   function hexToHsl(hex) {
     const parsed = parseColor(hex) || '#ffffff';
     const [r, g, b] = rgb(parsed).map(v => v / 255);
@@ -76,6 +124,24 @@
       const h = Number(hslMatch[1]), sat = Number(hslMatch[2]), lig = Number(hslMatch[3]);
       if (sat <= 100 && lig <= 100) return hslToHex(h, sat, lig);
     }
+    const oklchMatch = s.match(/^oklch\(\s*(-?\d+(?:\.\d+)?%?)\s+(-?\d+(?:\.\d+)?%?)\s+(-?\d+(?:\.\d+)?(?:deg|turn|rad)?|none)(?:\s*\/\s*[\d.]+%?)?\s*\)$/);
+    if (oklchMatch) {
+      const rawL = oklchMatch[1];
+      const L = rawL.endsWith('%') ? Number(rawL.slice(0, -1)) / 100 : Number(rawL);
+      const rawC = oklchMatch[2];
+      const C = rawC.endsWith('%') ? Number(rawC.slice(0, -1)) * 0.004 : Number(rawC);
+      const rawH = oklchMatch[3];
+      let H = 0;
+      if (rawH !== 'none') {
+        if (rawH.endsWith('turn')) H = Number(rawH.slice(0, -4)) * 360;
+        else if (rawH.endsWith('rad')) H = Number(rawH.slice(0, -3)) * 180 / Math.PI;
+        else if (rawH.endsWith('deg')) H = Number(rawH.slice(0, -3));
+        else H = Number(rawH);
+      }
+      if (Number.isFinite(L) && Number.isFinite(C) && Number.isFinite(H) && L >= 0 && L <= 1 && C >= 0 && C <= 0.5) {
+        return oklchToHex(L, C, H);
+      }
+    }
     return null;
   }
   function formatColor(hex, format = 'hex') {
@@ -88,14 +154,14 @@
       const { h, s, l } = hexToHsl(clean);
       return `hsl(${h}, ${s}%, ${l}%)`;
     }
+    if (format === 'oklch') {
+      const { l, c, h } = hexToOklch(clean);
+      return `oklch(${l} ${c} ${h})`;
+    }
     return clean;
   }
   // Strict R=G=B neutral dark foreground (#141414) or pure white (#ffffff).
-  const foreground = hex => {
-    const clean = parseColor(hex) || '#1e1e1e';
-    const [r, g, b] = rgb(clean).map(c => { c /= 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; });
-    return .2126 * r + .7152 * g + .0722 * b > .179 ? '#141414' : '#ffffff';
-  };
+  const foreground = hex => relativeLuminance(hex) > .179 ? '#141414' : '#ffffff';
   const themeDefaults = theme => theme === 'light'
     ? Object.freeze({ settingsBgColor: '#f4f4f4', settingsPanelColor: '#ffffff', settingsAccentColor: '#141414' })
     : Object.freeze({ settingsBgColor: '#1e1e1e', settingsPanelColor: '#2b2b2b', settingsAccentColor: '#ffffff' });
@@ -144,7 +210,9 @@
   ]);
   const equalKeys = (a, b, subset = keys) => {
     const x = normalize(a), y = normalize(b);
-    return subset.every(k => x[k] === y[k]);
+    return subset.every(k => COLOR_KEYS.has(k)
+      ? String(x[k]).toLowerCase() === String(y[k]).toLowerCase()
+      : x[k] === y[k]);
   };
   const equal = (a, b) => equalKeys(a, b, keys);
   const detectPreset = (raw, customPresets = [], subset = dockKeys) => {
@@ -159,9 +227,9 @@
       .map(p => ({ id: p.id, name: p.name.trim().slice(0, 60), values: snapshot(p.values || {}) }));
   };
   globalThis.CreditsAppearance = Object.freeze({
-    defaults, keys, dockKeys, pageKeys, rails, bounds, normalize, apply, foreground, rgb,
+    defaults, keys, dockKeys, pageKeys, COLOR_KEYS, rails, bounds, normalize, apply, foreground, rgb,
     snapshot, presets, equal, equalKeys, detectPreset, sanitizePresets,
-    themeDefaults, parseColor, formatColor, hexToHsl, hslToHex, isNeutralGray
+    themeDefaults, parseColor, formatColor, hexToHsl, hslToHex, hexToOklch, oklchToHex, contrastRatio, isNeutralGray
   });
 })();
 

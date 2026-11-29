@@ -8,11 +8,15 @@ import {
   segmentedControl,
   switchControl,
   colorControl,
-  middleTruncate
+  middleTruncate,
+  floatingPosition
 } from '../extension/controls.js';
 import {
   buildSettingsSnapshot,
   parseSettingsSnapshot,
+  diffSnapshotDetails,
+  resolveSnapshotPatch,
+  openSettingsSnapshotDialog,
   promoteToUserDefaults,
   copySettingsControl,
   SNAPSHOT_SCHEMA,
@@ -235,9 +239,195 @@ test('middleTruncate keeps distinguishing prefix and file extension', () => {
   assert.ok(long.startsWith('Client_'));
 });
 
-test('detectPreset distinguishes presets from modified custom appearance', () => {
+test('detectPreset distinguishes presets from modified custom appearance including uppercase hex', () => {
   const glass = APPEARANCE.presets.find(p => p.id === 'builtin-glass').values;
   assert.equal(APPEARANCE.detectPreset(glass, [], APPEARANCE.dockKeys)?.id, 'builtin-glass');
+  assert.equal(APPEARANCE.detectPreset({...glass, bgColor: '#1E1E1E', accentColor: '#FFFFFF'}, [], APPEARANCE.dockKeys)?.id, 'builtin-glass');
   assert.equal(APPEARANCE.detectPreset({...glass, dockBlur: 40}, [], APPEARANCE.dockKeys), null);
   assert.equal(DEFAULTS.budgetAlertPercent, 80);
+});
+
+test('extreme numeric inputs, negative angles, decimals, null fallback, and Escape revert work safely', () => {
+  const commits = [];
+  const dir = sliderWithInput({
+    name: 'dockShadowDirection',
+    label: 'Угол тени',
+    value: null,
+    defaultValue: 90,
+    railMin: 0,
+    railMax: 360,
+    min: -360,
+    max: 720,
+    step: 1,
+    unit: '°',
+    onCommit: v => commits.push(v)
+  });
+  document.body.replaceChildren(dir.el);
+
+  // null/'' value uses defaultValue (90), NOT Number(null) === 0
+  assert.equal(dir.getValue(), 90);
+  assert.equal(dir.input.value, '90');
+
+  // Negative valid angle & comma decimal accepted cleanly
+  dir.input.value = '-180,5';
+  dir.input.dispatchEvent(new window.Event('input', {bubbles: true}));
+  dir.input.dispatchEvent(new window.Event('change', {bubbles: true}));
+  assert.equal(dir.getValue(), -180.5);
+  assert.equal(dir.input.value, '-180.5');
+  assert.equal(dir.range.min, '-180.5');
+  assert.equal(dir.range.step, 'any');
+  assert.equal(dir.el.dataset.extended, 'true');
+
+  // Out-of-bounds invalid input flags aria-invalid and Escape reverts cleanly
+  dir.input.value = '-999';
+  dir.input.dispatchEvent(new window.Event('input', {bubbles: true}));
+  assert.equal(dir.input.getAttribute('aria-invalid'), 'true');
+  const esc = new window.Event('keydown', {bubbles: true});
+  esc.key = 'Escape';
+  esc.preventDefault = () => {};
+  esc.stopPropagation = () => {};
+  dir.input.dispatchEvent(esc);
+  assert.equal(dir.input.hasAttribute('aria-invalid'), false);
+  assert.equal(dir.getValue(), -180.5);
+  assert.equal(dir.input.value, '-180.5');
+
+  // Keyboard Arrow after dblclick reset clears ignoreNextChange and works normally
+  dir.range.dispatchEvent(new window.Event('dblclick', {bubbles: true}));
+  assert.equal(dir.getValue(), 90);
+  assert.equal(dir.range.step, '1');
+  dir.range.dispatchEvent(new window.Event('keydown', {bubbles: true}));
+  dir.range.value = '120';
+  dir.range.dispatchEvent(new window.Event('change', {bubbles: true}));
+  assert.equal(dir.getValue(), 120);
+
+  // Explicit 0 stays 0 even when defaultValue is 90
+  const zeroSlider = sliderWithInput({
+    name: 'dockBlur',
+    label: 'Размытие',
+    value: 0,
+    defaultValue: 7,
+    railMin: 0,
+    railMax: 24,
+    min: 0,
+    max: 200,
+    step: 1
+  });
+  assert.equal(zeroSlider.getValue(), 0);
+  assert.equal(zeroSlider.input.value, '0');
+});
+
+test('colorControl supports OKLCH, R=G=B contrast cues, Escape partial revert, and swatch Arrow keys', () => {
+  assert.equal(APPEARANCE.parseColor('oklch(1 0 0)'), '#ffffff');
+  assert.equal(APPEARANCE.parseColor('oklch(0% 0 none)'), '#000000');
+  const oklchStr = APPEARANCE.formatColor('#1e1e1e', 'oklch');
+  assert.match(oklchStr, /^oklch\(0\.\d+ 0 0\)$/);
+  assert.equal(APPEARANCE.parseColor(oklchStr), '#1e1e1e');
+  assert.ok(APPEARANCE.contrastRatio('#ffffff', '#141414') > 15);
+
+  const c = colorControl({
+    name: 'settingsPanelColor',
+    label: 'Панель',
+    value: '#2b2b2b',
+    defaultValue: '#2b2b2b',
+    preferNeutral: true,
+    contrastAgainst: () => '#ffffff'
+  });
+  document.body.replaceChildren(c.el);
+  let swatchFocused = false;
+  c.swatch.focus = () => { swatchFocused = true; };
+
+  c.swatch.click();
+  assert.equal(c.popover.hidden, false);
+  const oklchBtn = [...c.popover.querySelectorAll('.mini-pill')].find(b => b.textContent === 'OKLCH');
+  assert.ok(oklchBtn);
+  oklchBtn.click();
+  assert.match(c.input.value, /^oklch\(/);
+
+  // Neutral cue shows R=G=B + contrast; colored accent triggers non-blocking tint cue
+  assert.match(c.popover.querySelector('.color-meta-cue').textContent, /R=G=B.*контраст/);
+  [...c.popover.querySelectorAll('.swatch-chip')].find(b => b.dataset.hex === '#60a5fa').click();
+  assert.equal(c.popover.querySelector('.color-meta-cue').dataset.state, 'warn');
+  assert.match(c.popover.querySelector('.color-meta-cue').textContent, /Есть оттенок/);
+
+  // Partial invalid typing + Escape inside textInput reverts without closing popover
+  c.input.value = 'oklch(0.5';
+  c.input.dispatchEvent(new window.Event('input', {bubbles: true}));
+  assert.equal(c.input.getAttribute('aria-invalid'), 'true');
+  const escInput = new window.Event('keydown', {bubbles: true, cancelable: true});
+  escInput.key = 'Escape';
+  c.input.dispatchEvent(escInput);
+  assert.equal(c.input.hasAttribute('aria-invalid'), false);
+  assert.equal(c.getValue(), '#60a5fa');
+  assert.equal(c.popover.hidden, false);
+
+  // Escape on popover closes and restores focus to swatch
+  const escDoc = new window.Event('keydown', {bubbles: true, cancelable: true});
+  escDoc.key = 'Escape';
+  document.dispatchEvent(escDoc);
+  assert.equal(c.popover.hidden, true);
+  assert.equal(swatchFocused, true);
+});
+
+test('partial snapshot import merges cleanly without clobbering light theme, supports replace mode, and verifies 4 promotion states', () => {
+  const lightSettings = cleanSettings({
+    ...initial().settings,
+    theme: 'light',
+    appearance: {
+      ...APPEARANCE.defaults,
+      ...APPEARANCE.themeDefaults('light'),
+      borderRadius: 18
+    }
+  });
+
+  // Partial appearance snapshot only specifies dockBlur: 24
+  const partial = parseSettingsSnapshot('{"schemaVersion":1,"appearance":{"dockBlur":24},"general":{"fontSize":999}}');
+  assert.equal(partial.isPartial, true);
+  assert.equal(partial.general.fontSize, 72);
+  assert.ok(partial.warnings.some(w => w.includes('fontSize')));
+
+  // Merge mode keeps light theme colors and borderRadius: 18!
+  const merged = resolveSnapshotPatch(partial, lightSettings, 'merge');
+  assert.equal(merged.appearance.dockBlur, 24);
+  assert.equal(merged.appearance.borderRadius, 18);
+  assert.equal(merged.appearance.settingsBgColor, '#f4f4f4');
+  assert.equal(diffSnapshotDetails(partial, lightSettings, 'merge').length, 2);
+
+  // Replace mode resets unspecified appearance keys back to light defaults
+  const replaced = resolveSnapshotPatch(partial, lightSettings, 'replace');
+  assert.equal(replaced.appearance.dockBlur, 24);
+  assert.equal(replaced.appearance.borderRadius, 11);
+
+  // Dialog renders diff preview and switches between merge & replace
+  const dlg = openSettingsSnapshotDialog({ currentSettings: lightSettings });
+  const area = dlg.querySelector('textarea');
+  area.value = '{"schemaVersion":1,"appearance":{"dockBlur":24}}';
+  area.dispatchEvent(new window.Event('input', {bubbles: true}));
+  assert.match(dlg.querySelector('.snapshot-validation').textContent, /Будет изменено параметров: 1/);
+  assert.match(dlg.querySelector('.snapshot-diff-list').textContent, /24 px/);
+  const replaceRadio = dlg.querySelector('[name=snapshotImportMode][value=replace]');
+  replaceRadio.checked = true;
+  replaceRadio.dispatchEvent(new window.Event('change', {bubbles: true}));
+  assert.ok(dlg.querySelectorAll('.snapshot-diff-list li').length > 1);
+  dlg.close();
+
+  // 4 post-promotion states:
+  // (a) fresh first-run has factory defaults; (b) promote 0/false defaults; (c) reset resolves to promoted; (d) local override preserved
+  const fresh = initial().settings;
+  assert.equal(fresh.appearance.borderRadius, 11);
+  const promoted = promoteToUserDefaults(fresh, parseSettingsSnapshot('{"schemaVersion":1,"general":{"dock":false,"fontSize":16},"appearance":{"borderRadius":0,"dockBlur":20}}'));
+  assert.equal(promoted.general.dock, false);
+  assert.equal(promoted.general.fontSize, 16);
+  assert.equal(promoted.appearance.borderRadius, 0);
+  const withUserOverride = cleanSettings({ ...fresh, userDefaults: promoted, fontSize: 20 });
+  assert.equal(withUserOverride.fontSize, 20);
+  assert.equal(withUserOverride.userDefaults.general.fontSize, 16);
+});
+
+test('floatingPosition clamps popovers inside tight 320x600 viewport bounds without overflowing', () => {
+  const vp = { width: 320, height: 600 };
+  for (const anchorTop of [20, 240, 480, 560]) {
+    const pos = floatingPosition({ left: 260, top: anchorTop, bottom: anchorTop + 34 }, vp, 272, 360);
+    assert.ok(pos.left >= 8 && pos.left + pos.width <= vp.width - 8);
+    assert.ok(pos.top >= 8 && pos.top + pos.maxHeight <= vp.height - 8, `anchorTop=${anchorTop} overflowed`);
+  }
 });
