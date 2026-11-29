@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseHTML} from 'linkedom';
-import {modelPicker,modelMenuPosition} from '../extension/model-picker.js';
+import {modelPicker,modelMenuPosition,closeActivePicker} from '../extension/model-picker.js';
 const {window,document}=parseHTML('<html><body></body></html>');globalThis.document=document;
 const entries=[{name:'Gemini Nano Banana',model:'Gemini',aliases:['fal-ai/nano-banana'],hint:'По параметрам'},{name:'Recraft V3',model:'Recraft',aliases:[],hint:'5 кр.'}];
 const setup=({onSelect=async()=>{},value='',...options}={})=>{const box=modelPicker({entries,value,onSelect,...options});document.body.replaceChildren(box);return {box,input:box.querySelector('input'),list:box.querySelector('[role=listbox]')};};
@@ -61,4 +61,14 @@ test('an absent model family still warns instead of implying the first option is
 test('large catalogues keep a bounded menu while an exact model beyond the initial window stays searchable',async()=>{
  const selected=[],choices=Array.from({length:1000},(_,i)=>({name:'Model '+String(i).padStart(4,'0'),model:'model-'+i})),h=setup({entries:choices,onSelect:async v=>selected.push(v)});
  h.input.onfocus();assert.equal(h.list.querySelectorAll('[role=option]').length,80);h.input.value='model-999';h.input.oninput();assert.equal(h.list.querySelector('.model-option-name').textContent,'Model 0999');key(h.input,'Enter');await tick();assert.deepEqual(selected,['model-999']);
+});
+test('closeActivePicker closes the active menu and removes scroll/resize listeners',()=>{
+ const h=setup();globalThis.window=window;
+ let added=0,removed=0;const origAdd=window.addEventListener.bind(window),origRem=window.removeEventListener.bind(window);
+ window.addEventListener=(t,fn,opts)=>{if(t==='scroll'||t==='resize')added++;return origAdd(t,fn,opts);};
+ window.removeEventListener=(t,fn,opts)=>{if(t==='scroll'||t==='resize')removed++;return origRem(t,fn,opts);};
+ try{
+  h.input.onfocus();assert.equal(h.list.hidden,false);assert.equal(added,2);
+  closeActivePicker();assert.equal(h.list.hidden,true);assert.equal(removed,2);
+ }finally{window.addEventListener=origAdd;window.removeEventListener=origRem;delete globalThis.window;}
 });

@@ -1,9 +1,9 @@
 import {availableModels,modelValue} from './model-list.js';
 import {VERSION} from './version.js';
 import {fetchCbrUsd} from './currency.js';
-import {catalogEntry,canonicalModelName} from './pricing.js';
-import {ingestNative,nativeDiagnostics,initNative,cleanEndpoint} from './native.js';
-import {initial,migrate,pricingAudit,cleanRun,cleanRate,cleanProfile,cleanSettings,addRuns,fileKey,safeUrl,validateBackup,text,id,number,key,cleanShape,modelAssignmentKey,equivalentNameKeys,normalizedModelAssignmentKey} from './core.js';
+import {canonicalModelName} from './pricing.js';
+import {ingestNative,nativeDiagnostics,cleanEndpoint} from './native.js';
+import {migrate,pricingAudit,cleanRate,cleanProfile,cleanSettings,addRuns,fileKey,safeUrl,validateBackup,text,id,number,key,cleanShape,modelAssignmentKey,equivalentNameKeys,normalizedModelAssignmentKey} from './core.js';
 let database,queue=Promise.resolve();
 function db(){return database??=new Promise((resolve,reject)=>{const r=indexedDB.open('weavy-credits',1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('state'))r.result.createObjectStore('state');};r.onsuccess=()=>{const d=r.result;d.onclose=()=>{if(database)database=null;};d.onversionchange=()=>{d.close();database=null;};resolve(d);};r.onerror=()=>{database=null;reject(r.error);};});}
 async function read(){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('state'),r=t.objectStore('state').get('main');r.onsuccess=()=>{try{resolve(migrate(r.result));}catch(e){reject(e);}};r.onerror=()=>reject(r.error);});}

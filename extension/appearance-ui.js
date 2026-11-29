@@ -16,7 +16,7 @@ export function appearanceSections(settings,{el,btn,field,input,actions,save}){
  const persist=async()=>{
   if(busy){pending=true;return;}busy=true;pending=false;status.dataset.state='saving';status.textContent='Сохранение…';const snapshot=APPEARANCE.snapshot(value);
   try{await save(snapshot);status.dataset.state='ok';status.textContent='✓ Сохранено';}catch(e){status.dataset.state='error';status.textContent='Не сохранено: '+e.message;}
-  finally{busy=false;if(pending)persist();paint();}
+  finally{busy=false;if(pending)persist();if(preview.isConnected)paint();}
  };
  const change=(key,v)=>{value=APPEARANCE.snapshot({...value,[key]:v});paint();status.dataset.state='dirty';status.textContent='Есть изменения…';clearTimeout(timer);timer=setTimeout(persist,140);};
  const color=(key,label)=>{const i=input(key,value[key],'color');const code=el('code',{},value[key]);i.oninput=()=>change(key,i.value);controls.set(key,{input:i,output:code,format:v=>v});return field(label,el('div',{class:'color-row'},i,code));};

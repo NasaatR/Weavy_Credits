@@ -1,6 +1,5 @@
-import {APPEARANCE} from './appearance.js';
 import {appearanceSections,applyPageAppearance} from './appearance-ui.js';
-import {modelPicker} from './model-picker.js';
+import {modelPicker,closeActivePicker} from './model-picker.js';
 import {availableModels,modelValue} from './model-list.js';
 import {VERSION} from './version.js';
 import {diagnosticsCopy} from './diagnostics-copy.js';
@@ -8,7 +7,7 @@ import {modelIdentity,compareModelNames} from './model-matching.js';
 import {catalogEntries,catalogEntry,historicalModel,canonicalModelName,CATALOG_VERSION} from './pricing.js';
 import {CREDIT_PLANS,effectiveMoneySettings,moneyPlan,planName,PLAN_REFERENCE} from './currency.js';
 import {summarize,centralCredits,reportTotal,modelSuggestionHints,pricingAudit,executionCheck,fileKey,runKey,money,key,csv,cleanRate,cleanProfile,modelAssignmentKey,modelAssignment,resolvedModel,sourceModelName} from './core.js';
-const $=s=>document.querySelector(s),main=$('#main');
+const $=s=>document.querySelector(s),main=$('#main'),navButtons=[...document.querySelectorAll('[data-view]')];
 let state,context,tabId=Number(new URLSearchParams(location.search).get('tab'))||null,view=new URLSearchParams(location.search).get('view')||'report';
 let selected=new Set(),lastActive=null,group='nodes',filter='',onlyUnknown=false,fileSearch='',nodeModel='',unknownIndex=-1,busy=0,rowsSort='unresolved',catalogSearch='',catalogSort='name',catalogFilter='all',deferredRefresh=false;
 const recentlyAssigned=new Set();
@@ -45,26 +44,26 @@ async function chooseJSON(){return new Promise((resolve,reject)=>{const i=el('in
 function setTheme(){applyPageAppearance(state.settings);const light=document.body.classList.contains('light'),themeBtn=$('#theme');if(themeBtn){themeBtn.setAttribute('aria-pressed',String(light));themeBtn.title=light?'Переключить на тёмную тему':'Переключить на светлую тему';}$('#brand').textContent=state.settings.title;document.title=state.settings.title;}
 const workspaceIds=()=>{const ids=[...new Set([...selected].map(k=>state.files[k]?.workspaceId).filter(Boolean))];const known=Object.keys(state.native?.accountPrices||{});return ids.length?ids:known.length===1?known:[];};
 async function load(renderNow=true){const request=++loadSequence,data=await rpc({type:'get',tabId});if(request!==loadSequence)return;state=data.state;context=data.context;state.bytes=data.bytes;displayState=null;displayModels=new WeakMap();summaryState=null;summaryValue=null;nameStatsState=null;nameStats=null;if(state.settings.autoFollow&&lastActive!==context?.fileKey){lastActive=context?.fileKey||null;selected=new Set(lastActive?[lastActive]:[]);}selected=new Set([...selected].filter(k=>state.files[k]));setTheme();if(renderNow)render();}
-function render(){if(!state)return;main.removeAttribute('aria-busy');document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b.dataset.view===view);b.setAttribute('aria-current',b.dataset.view===view?'page':'false');});main.replaceChildren();if(view==='settings')renderSettings();else if(view==='catalog')renderCatalog();else if(view==='data'){renderData();appendNativeData();}else renderReport();}
+function render(){if(!state)return;closeActivePicker();main.removeAttribute('aria-busy');for(const b of navButtons){b.classList.toggle('active',b.dataset.view===view);b.setAttribute('aria-current',b.dataset.view===view?'page':'false');}main.replaceChildren();if(view==='settings')renderSettings();else if(view==='catalog')renderCatalog();else if(view==='data'){renderData();appendNativeData();}else renderReport();}
 const selectedRuns=()=>Object.values(state.runs).filter(r=>selected.has(fileKey(r)));
 const summary=()=>{const selection=JSON.stringify([...selected].sort());if(summaryState!==state||summarySelection!==selection){summaryState=state;summarySelection=selection;summaryValue=summarize(selectedRuns(),state.rates,state.mappings,state.modelAssignments);}return summaryValue;};
 const moneySettings=()=>effectiveMoneySettings(state.settings,workspaceIds(),state.native?.accountPrices||{});
-function moneyBlock(value,maxValue=null){const m=value===null?{usd:null,rub:null}:money(value,moneySettings()),hi=maxValue===null?m:money(maxValue,moneySettings());return el('div',{class:'money'},el('div',{},el('span',{class:'label'},'USD'),el('strong',{},range(m.usd,hi.usd))),el('div',{},el('span',{class:'label'},'RUB'),el('strong',{},range(m.rub,hi.rub))));}
+function moneyBlock(value,maxValue=null,ms=moneySettings()){const m=value===null?{usd:null,rub:null}:money(value,ms),hi=maxValue===null?m:money(maxValue,ms);return el('div',{class:'money'},el('div',{},el('span',{class:'label'},'USD'),el('strong',{},range(m.usd,hi.usd))),el('div',{},el('span',{class:'label'},'RUB'),el('strong',{},range(m.rub,hi.rub))));}
 function renderReport(){
- const sum=summary(),total=reportTotal(sum),hero=el('section',{class:'hero'},el('div',{class:'label'},sum.estimateCount?'Оценка расхода · сохранённая история':sum.actualCount?'Фактические списания · доступная часть':'Расход · данных недостаточно'),el('div',{class:'total'},total===null?'—':(sum.estimateCount?'≈ ':'')+fmt(total),el('small',{},'кредитов')),moneyBlock(total));
+ const sum=summary(),total=reportTotal(sum),ms=moneySettings(),hero=el('section',{class:'hero'},el('div',{class:'label'},sum.estimateCount?'Оценка расхода · сохранённая история':sum.actualCount?'Фактические списания · доступная часть':'Расход · данных недостаточно'),el('div',{class:'total'},total===null?'—':(sum.estimateCount?'≈ ':'')+fmt(total),el('small',{},'кредитов')),moneyBlock(total,null,ms));
  if(sum.estimateCount)hero.append(el('p',{class:'small muted'},'Средняя оценка по доступным тарифам. Источники и границы расчёта — в подробностях.'));
  if(sum.estimateCount&&!sum.actualCount)hero.append(el('p',{class:'small muted'},'Фактические списания и полнота истории не подтверждены.'));
  if(sum.excluded)hero.append(el('p',{class:'small muted'},'Технических запусков вне расходов: '+sum.excluded+'.'));
  if(sum.unknown)hero.append(el('p',{class:'warn small'},sum.unknown+' записей без оценки. Итог может быть выше.'));
  if(!sum.total)hero.append(el('p',{class:'muted small'},'Нет данных о запусках. Это не означает нулевой расход.'));
  const budgetKey=key(...[...selected].sort()),budget=state.budgets[budgetKey];if(budget!==undefined)hero.append(el('div',{class:'budget small'},'Бюджет '+fmt(budget)+' кр. · '+(sum.actual>budget?'превышен по факту':sum.actual+sum.estimateMax>budget?'может быть превышен с учётом оценки':'соблюдение не подтверждено: история неполная')));
- hero.append(el('p',{class:'small muted'},(moneySettings().creditSource||CREDIT_PLANS.find(p=>p.id===state.settings.creditPlan)?.name||'Своя цена кредита')+' · курс '+(state.settings.fxMode==='auto'?'ЦБ на '+state.settings.fxDate:'задан вручную')));
+ hero.append(el('p',{class:'small muted'},(ms.creditSource||CREDIT_PLANS.find(p=>p.id===state.settings.creditPlan)?.name||'Своя цена кредита')+' · курс '+(state.settings.fxMode==='auto'?'ЦБ на '+state.settings.fxDate:'задан вручную')));
  main.append(hero);
  if(sum.unknown||sum.rows.some(r=>recentlyAssigned.has(fixKey(r))))main.append(unknownPanel(sum));
  if(sum.estimateCount)main.append(precisionPanel(sum));
  if(!sum.total&&!state.native?.lastSeen)main.append(note('Ожидаю данные Weavy. После обновления расширения перезагрузите страницу проекта. Встроенный адаптер распознаёт файлы, записи запусков и текущие цены.'));
  main.append(filePicker());
- const details=el('details',{class:'calculation-details'},el('summary',{},'Подробнее о расчёте'),el('div',{class:'metrics'},...[[sum.actualCount,'подтверждено списанием'],[sum.singleCount,'рассчитано одной суммой'],[sum.rangeCount,'только диапазон'],[sum.unknown,'без оценки']].map(([v,l])=>el('div',{class:'metric'},el('strong',{},String(v)),l))),el('div',{class:'progress'},el('i',{style:'width:'+(sum.total?(sum.actualCount+sum.singleCount)/sum.total*100:0)+'%'})),el('p',{class:'small muted'},'Записей: '+sum.total+' · нод: '+sum.nodes+'. Зелёная шкала не включает диапазоны. История: частичная, полнота не подтверждена. Последнее обновление: '+date(state.updatedAt)),el('p',{class:'small muted'},'10 000 кр. = '+fmt(moneySettings().usdPer10k)+' USD · 1 USD = '+fmt(state.settings.rubPerUsd,4)+' RUB. Округление только при отображении.'),el('p',{class:'small muted'},'Деньги — эквивалент по выбранной цене кредита и текущему курсу, не история платежей. Списания учитываются только по операциям debit со стабильным ID; предварительная цена в итог не входит.'));
+ const details=el('details',{class:'calculation-details'},el('summary',{},'Подробнее о расчёте'),el('div',{class:'metrics'},...[[sum.actualCount,'подтверждено списанием'],[sum.singleCount,'рассчитано одной суммой'],[sum.rangeCount,'только диапазон'],[sum.unknown,'без оценки']].map(([v,l])=>el('div',{class:'metric'},el('strong',{},String(v)),l))),el('div',{class:'progress'},el('i',{style:'width:'+(sum.total?(sum.actualCount+sum.singleCount)/sum.total*100:0)+'%'})),el('p',{class:'small muted'},'Записей: '+sum.total+' · нод: '+sum.nodes+'. Зелёная шкала не включает диапазоны. История: частичная, полнота не подтверждена. Последнее обновление: '+date(state.updatedAt)),el('p',{class:'small muted'},'10 000 кр. = '+fmt(ms.usdPer10k)+' USD · 1 USD = '+fmt(state.settings.rubPerUsd,4)+' RUB. Округление только при отображении.'),el('p',{class:'small muted'},'Деньги — эквивалент по выбранной цене кредита и текущему курсу, не история платежей. Списания учитываются только по операциям debit со стабильным ID; предварительная цена в итог не входит.'));
  if(state.native?.lastSeen)details.append(el('p',{class:'small muted'},'Weavy: распознано '+Object.keys(state.files).length+' файлов и '+Object.keys(state.runs).length+' записей генераций. Доступные старые результаты оцениваются автоматически; неизвестные параметры цены дают диапазон.'));
  if(selected.size===1&&context)details.append(btn('Связать с текущей страницей',async()=>{if(await ask('Связать файл с открытой страницей?',`Подтвердите, что ${state.files[[...selected][0]].name} сейчас открыт в Weavy. Это сохранит ссылку для кнопки «Показать в Weavy».`))await mutate({type:'bind',tabId,fileKey:[...selected][0]});}));
  main.append(details);
@@ -164,11 +163,14 @@ function renderCatalog(){
  const filters=el('select',{'aria-label':'Источник тарифа'},...[[ 'all','Все источники'],['official-help','Справка Weavy'],['reference-only','Предоставленный каталог'],['llm','Текстовые модели (LLM)'],['weavy-observed','Из Weavy'],['custom','Мои тарифы']].map(([v,t])=>el('option',{value:v},t)));filters.value=catalogFilter;
  const sorting=sortControl(catalogSort,v=>{catalogSort=v;draw();},[['name','Название · А–Я'],['name-desc','Название · Я–А'],['price','Цена · дешевле'],['price-desc','Цена · дороже']]);
  const count=el('p',{class:'catalog-count'}),list=el('div',{class:'catalog-list'});
+ const allModels=availableModels(state);
+ const catalogItems=[...allModels.map(e=>({...e,custom:false})),...state.rates.map(r=>({name:r.label||r.model,model:r.model,min:r.rate,max:r.rate,priceText:fmt(r.rate)+' / '+unitLabel(r.unit),custom:true,rate:r,provenance:'custom',aliases:[r.model]}))]
+  .map(e=>{const raw=e.name+' '+(e.aliases||[]).join(' ')+(e.category==='llm'?' Any LLM AnyLLM Large Language Model Текстовая модель':'');return {...e,_hay:raw.toLowerCase(),_hayId:modelIdentity(raw)};});
  const draw=(keepScroll=false)=>{
-  catalogSearch=search.value;catalogFilter=filters.value;const q=catalogSearch.trim().toLowerCase();
+  catalogSearch=search.value;catalogFilter=filters.value;const q=catalogSearch.trim().toLowerCase(),qId=modelIdentity(q);
   const pageKey=JSON.stringify([q,catalogFilter,catalogSort]),top=keepScroll===true?list.scrollTop:0;if(pageKey!==catalogPageKey){catalogPageKey=pageKey;catalogPageLimit=150;}
-  const entries=[...availableModels(state).map(e=>({...e,custom:false})),...state.rates.map(r=>({name:r.label||r.model,model:r.model,min:r.rate,max:r.rate,priceText:fmt(r.rate)+' / '+unitLabel(r.unit),custom:true,rate:r,provenance:'custom',aliases:[r.model]}))]
-   .filter(e=>(catalogFilter==='all'||catalogFilter==='llm'&&e.category==='llm'||e.provenance===catalogFilter||catalogFilter==='official-help'&&e.provenance?.startsWith('official-help'))&&((e.name+' '+(e.aliases||[]).join(' ')+(e.category==='llm'?' Any LLM AnyLLM Large Language Model Текстовая модель':'')).toLowerCase().includes(q)||modelIdentity(e.name+' '+(e.aliases||[]).join(' ')+(e.category==='llm'?' Any LLM AnyLLM Large Language Model Текстовая модель':'')).includes(modelIdentity(q))))
+  const entries=catalogItems
+   .filter(e=>(catalogFilter==='all'||catalogFilter==='llm'&&e.category==='llm'||e.provenance===catalogFilter||catalogFilter==='official-help'&&e.provenance?.startsWith('official-help'))&&(!q||e._hay.includes(q)||qId&&e._hayId.includes(qId)))
    .sort((a,b)=>{
     if(catalogSort==='price'||catalogSort==='price-desc'){
      const ap=a.min!=null&&Number.isFinite(a.min),bp=b.min!=null&&Number.isFinite(b.min);
@@ -178,9 +180,10 @@ function renderCatalog(){
     }
     return (catalogSort==='name-desc'?-1:1)*compareModelNames(a.name,b.name);
    });
-  count.textContent='Найдено '+entries.length+' · доступно '+availableModels(state).length+' моделей и вариантов';list.replaceChildren();
-  for(const e of entries.slice(0,catalogPageLimit))list.append(el('article',{class:'row catalog-item'},el('div',{},el('h3',{},e.name),el('div',{class:'catalog-meta'},el('span',{class:'badge'},e.custom?'Мой тариф':e.provenance?.startsWith('official-help')?'Справка Weavy':e.category==='llm'?'LLM':e.provenance==='weavy-observed'?'Из Weavy':'Каталог'),e.custom?unitLabel(e.rate.unit):e.kind==='unknown'?'Нужен тариф Weavy':e.kind==='formula'?'Формула по параметрам':e.min!==e.max?'Зависит от параметров':'За результат')),el('div',{},el('div',{class:'catalog-price'},e.custom?e.priceText+' кр.':e.kind==='unknown'?'Цена не получена':e.min==null?'По формуле':range(e.min,e.max)+' кр.'),actions(btn('✏️ Изменить',()=>openCustom(e.model||e.name,e.custom?e.rate:null)),...(!e.custom?[btn('Правила',()=>openRate(modelValue(e)))]:[])))));
-  if(entries.length>catalogPageLimit)list.append(btn('Показать ещё '+Math.min(150,entries.length-catalogPageLimit),()=>{catalogPageLimit+=150;draw(true);},'load-more'));if(!entries.length)list.append(note('Ничего не найдено. Измените запрос или источник.'));list.scrollTop=top;
+  count.textContent='Найдено '+entries.length+' · доступно '+allModels.length+' моделей и вариантов';
+  const frag=document.createDocumentFragment();
+  for(const e of entries.slice(0,catalogPageLimit))frag.append(el('article',{class:'row catalog-item'},el('div',{},el('h3',{},e.name),el('div',{class:'catalog-meta'},el('span',{class:'badge'},e.custom?'Мой тариф':e.provenance?.startsWith('official-help')?'Справка Weavy':e.category==='llm'?'LLM':e.provenance==='weavy-observed'?'Из Weavy':'Каталог'),e.custom?unitLabel(e.rate.unit):e.kind==='unknown'?'Нужен тариф Weavy':e.kind==='formula'?'Формула по параметрам':e.min!==e.max?'Зависит от параметров':'За результат')),el('div',{},el('div',{class:'catalog-price'},e.custom?e.priceText+' кр.':e.kind==='unknown'?'Цена не получена':e.min==null?'По формуле':range(e.min,e.max)+' кр.'),actions(btn('✏️ Изменить',()=>openCustom(e.model||e.name,e.custom?e.rate:null)),...(!e.custom?[btn('Правила',()=>openRate(modelValue(e)))]:[])))));
+  if(entries.length>catalogPageLimit)frag.append(btn('Показать ещё '+Math.min(150,entries.length-catalogPageLimit),()=>{catalogPageLimit+=150;draw(true);},'load-more'));if(!entries.length)frag.append(note('Ничего не найдено. Измените запрос или источник.'));list.replaceChildren(frag);list.scrollTop=top;
  };
  search.oninput=draw;filters.onchange=draw;main.append(el('div',{class:'toolbar'},search,sorting),filters,count,list,el('details',{},el('summary',{},'📦 Импорт и экспорт'),actions(btn('Экспорт своих тарифов',()=>download('weavy-credits-rates.json',{schema:1,rates:state.rates})),btn('Скачать встроенный каталог',()=>download('weavy-credits-catalog.json',{version:CATALOG_VERSION,entries:catalogEntries()})))),el('p',{class:'small muted'},'Цена в Weavy может зависеть от разрешения, длительности и других параметров. Каталог — источник расчёта, не подтверждение списания.'));draw();
 }
@@ -192,20 +195,24 @@ function drawRows(sum){
  const rows=sum.rows.filter(r=>(!onlyUnknown||needsPrecision(r.cost))&&(!nodeModel||modelOf(r)===nodeModel)&&[modelOf(r),r.model,r.nodeName,r.nodeId,r.runId].join(' ').toLowerCase().includes(filter.toLowerCase())).sort(compareRows);
  if(!rows.length){out.append(el('div',{class:'empty'},el('strong',{},'Запусков пока нет'),selected.size?'Измените фильтр или загрузите историю.':'Выберите файлы для отчёта.'));return;}
  if(group==='runs'){
+  const frag=document.createDocumentFragment();
   for(const r of rows.slice(0,rowPageLimit)){
    const box=el('article',{class:'row'+(needsModel(r)?' needs-model':'')},el('div',{class:'rowtop'},el('span',{class:'rowtitle'},r.nodeName||r.nodeId||'Нода неизвестна'),el('span',{class:'amount'},costLabel(r.cost))),
     el('p',{class:'small muted'},modelOf(r)+' · '+date(r.createdAt)),el('span',{class:'badge'},r.native?.savedHistory?'Сохранённый результат · '+r.status:r.status),
     el('p',{class:'small '+(r.cost.kind==='unknown'?'warn':'muted')},r.cost.gap||r.cost.reason||((r.cost.kind==='actual'?'Источник списания: ':'Источник тарифа: ')+r.cost.source)));
    if(r.cost.kind!=='actual')box.append(inlineModel(r,'run'));
-   box.append(actions(btn('Показать в Weavy',()=>showRun(r))),el('details',{},el('summary',{},'Параметры запуска'),el('pre',{},JSON.stringify({runId:r.runId,nodeId:r.nodeId,model:r.model,modelAssignment:r.modelAssignment,provider:r.provider,version:r.version,parameters:r.parameters,results:r.resultCount,previewCredits:r.previewCredits,events:r.events,native:r.native},null,2))),executionDetails(r));
-   out.append(box);
+   const rawDetails=el('details',{},el('summary',{},'Параметры запуска'));
+   rawDetails.addEventListener('toggle',()=>{if(!rawDetails.open||rawDetails.dataset.loaded)return;rawDetails.dataset.loaded='1';rawDetails.append(el('pre',{},JSON.stringify({runId:r.runId,nodeId:r.nodeId,model:r.model,modelAssignment:r.modelAssignment,provider:r.provider,version:r.version,parameters:r.parameters,results:r.resultCount,previewCredits:r.previewCredits,events:r.events,native:r.native},null,2)));});
+   box.append(actions(btn('Показать в Weavy',()=>showRun(r))),rawDetails,executionDetails(r));
+   frag.append(box);
   }
-  if(rows.length>rowPageLimit)out.append(more(rows.length));return;
+  if(rows.length>rowPageLimit)frag.append(more(rows.length));out.append(frag);return;
  }
  const groups=new Map();for(const r of rows){const k=group==='models'?modelOf(r):key(r.workspaceId,r.fileId,r.nodeId||r.runId);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);}
  const title=([k,rr])=>group==='models'?k:rr[0].nodeName||rr[0].nodeId||'Нода неизвестна';
  const stats=new Map();for(const [k,rr]of groups){const a=[],e=[],u=[];let amount=0,latest='',priority=0,estimateMax=0,estimateCentral=0;for(const r of rr){amount+=centralCredits(r.cost)??0;if(r.createdAt>latest)latest=r.createdAt;if(needsModel(r)||recentlyAssigned.has(fixKey(r)))priority=2;else if(needsPrecision(r.cost))priority=Math.max(priority,1);if(r.cost.kind==='actual')a.push(r);else if(r.cost.kind==='estimate'){e.push(r);estimateMax+=r.cost.maxCredits??r.cost.credits;estimateCentral+=centralCredits(r.cost);}else u.push(r);}stats.set(k,{a,e,u,amount,latest,priority,estimateMax,estimateCentral});}
  const sorted=[...groups].sort((a,b)=>{const aa=stats.get(a[0]),bb=stats.get(b[0]);return rowsSort==='unresolved'?bb.priority-aa.priority||compareModelNames(title(a),title(b)):rowsSort==='amount'?bb.amount-aa.amount:rowsSort==='date'?bb.latest.localeCompare(aa.latest):(rowsSort==='name-desc'?-1:1)*compareModelNames(title(a),title(b));});
+ const frag=document.createDocumentFragment();
  for(const item of sorted.slice(0,rowPageLimit)){const [k,rr]=item,{a,e,u,estimateMax,estimateCentral}=stats.get(k);
   const box=el('article',{class:'row'+(rr.some(needsModel)?' needs-model':'')},el('div',{class:'rowtop'},el('span',{class:'rowtitle'},title(item)),el('span',{class:'amount'},a.length||e.length?(e.length?'≈ ':'')+fmt(a.reduce((n,r)=>n+r.cost.credits,0)+estimateCentral)+' кр.':'Без оценки')),
    el('p',{class:'small muted'},rr.length+' записей'+(u.length?' · '+u.length+' без оценки':'')+(a.length&&e.length?' · включает факт и оценку':'')));
@@ -213,9 +220,9 @@ function drawRows(sum){
   const edits=new Map();for(const r of rr)if(r.cost.kind!=='actual'&&(needsModel(r)||modelAssignment(r,state.modelAssignments)))edits.set(fixKey(r),r);
   for(const r of edits.values()){if(group==='models')box.append(el('p',{class:'small'},sourceModelName(r)));box.append(inlineModel(r,groupScope(r)));}
   for(const why of [...new Set(u.map(r=>r.cost.reason))].filter(Boolean).slice(0,3))box.append(el('p',{class:'small warn'},why));
-  box.append(actions(group==='models'?btn('Показать ноды',()=>{nodeModel=modelOf(rr[0]);group='nodes';render();}):btn('Показать в Weavy',()=>showRun(u[0]||rr[0]))));out.append(box);
+  box.append(actions(group==='models'?btn('Показать ноды',()=>{nodeModel=modelOf(rr[0]);group='nodes';render();}):btn('Показать в Weavy',()=>showRun(u[0]||rr[0]))));frag.append(box);
  }
- if(sorted.length>rowPageLimit)out.append(more(sorted.length));
+ if(sorted.length>rowPageLimit)frag.append(more(sorted.length));out.append(frag);
 }
 async function showRun(r){const result=await rpc({type:'find',key:runKey(r)});toast(result.message);}
 async function nextUnknown(delta){const rows=summary().rows.filter(r=>r.cost.kind==='unknown');if(!rows.length)return;unknownIndex=(unknownIndex+delta+rows.length)%rows.length;await showRun(rows[unknownIndex]);}
@@ -238,10 +245,10 @@ function openRate(model){
  const d=$('#rateDialog'),body=$('#rateBody');body.replaceChildren(el('h3',{},'Взять тариф из каталога'));
  const modelInput=input('model',model||'','text',{placeholder:'Точное название модели'});
  const search=input('catalogSearch','','search',{placeholder:'Поиск: Seedream, Nano Banana, Kling…'});
- $('#dialog-title').textContent='Тариф модели';const entries=[...availableModels(state)].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true})),custom=[...new Set(state.rates.map(r=>r.model))].filter(n=>!entries.some(e=>e.name===n));
+ $('#dialog-title').textContent='Тариф модели';const entries=[...availableModels(state)].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true})),entryByValue=new Map(entries.map(e=>[modelValue(e),e])),custom=[...new Set(state.rates.map(r=>r.model))].filter(n=>!entries.some(e=>e.name===n));
  const select=el('select',{name:'catalogModel','aria-label':'Модель в каталоге'}),info=el('div',{class:'card small'});
  const label=e=>e.kind==='formula'?e.name+' · формула':e.name+(e.provenance==='reference-only'?' · не перепроверено':'')+' · '+(e.min==null?'цена не подтверждена':range(e.min,e.max)+' кр.');
- const details=()=>{info.replaceChildren();const e=availableModels(state).find(e=>modelValue(e)===select.value);if(!e){info.append('Ваши ручные тарифы применяются по дате и параметрам.');return;}
+ const details=()=>{info.replaceChildren();const e=entryByValue.get(select.value);if(!e){info.append('Ваши ручные тарифы применяются по дате и параметрам.');return;}
   info.append(el('strong',{},e.name),el('p',{},e.kind==='unknown'?'Модель распознана. Введите подтверждённый тариф Weavy; цены API других сервисов здесь не применяются.':e.priceText+' кредитов · условия из источника'),el('p',{class:'muted'},e.provenance?.startsWith('official-help')?'Справка Weavy · опубликовано '+e.publishedAt+' · проверено '+e.checkedAt:e.provenance==='model-directory'?'Справочник названий LLM; наличие и цена в Weavy не подтверждены':e.provenance==='weavy-observed'?'Модель из наблюдаемых данных Weavy':'Предыдущий каталог: цена не перепроверена на Weavy'));
   if(e.parameterRules)info.append(el('p',{class:'muted'},'Дополнительные правила по параметрам: '+e.parameterRules.source+' · '+e.parameterRules.sourceDate+'. Это расчётное правило, не подтверждение списания.'),el('div',{class:'tariff-rules'},...e.parameterRules.options.map(o=>el('div',{},Object.entries(o.when).map(([k,v])=>k+': '+v).join(' · ')+' → '+o.credits+' кр.'))));
   if(e.options)info.append(el('div',{class:'tariff-rules'},...e.options.map(o=>el('div',{},Object.entries(o.when||{}).map(([k,v])=>k+': '+v).join(' · ')+' → '+o.credits+' кр.'))));
@@ -315,11 +322,11 @@ function appendNativeData(){if(!state.native)return;const n=state.native,quotes=
  const pending=Object.values(n.pending||{}),refs=Object.values(n.batches||{});main.append(el('details',{},el('summary',{},'Доступность старой истории'),el('p',{class:'small muted'},'Наблюдалось записей nodeRuns: '+pending.length+'. Ссылок на пакеты в файлах: '+refs.length+'. Полнота истории не подтверждена. Повторная загрузка той же записи не удваивает число запусков.'),el('p',{class:'small muted'},'Если в отчёте появились запуски, но кредиты остаются неизвестными, пришлите новую диагностику после просмотра старого результата или истории в Weavy. Она покажет поля, которые первая версия пропускала.')));
 }
 $('#theme').onclick=()=>{if(!state)return;const light=!document.body.classList.contains('light');return mutate({type:'settings',settings:{theme:light?'light':'dark',appearance:{...state.settings.appearance,settingsBgColor:light?'#f4f4f4':'#1e1e1e',settingsPanelColor:light?'#ffffff':'#2b2b2b',settingsAccentColor:light?'#16161d':'#ffffff'}}}).catch(e=>toast(e.message));};
-const navButtons=[...document.querySelectorAll('[data-view]')];
 for(const [index,b]of navButtons.entries()){b.onclick=()=>{view=b.dataset.view;render();};b.onkeydown=e=>{const next=e.key==='ArrowRight'?(index+1)%navButtons.length:e.key==='ArrowLeft'?(index-1+navButtons.length)%navButtons.length:e.key==='Home'?0:e.key==='End'?navButtons.length-1:-1;if(next<0)return;e.preventDefault();navButtons[next].focus?.();view=navButtons[next].dataset.view;render();};}
 let refreshTimer;
 chrome.runtime.onMessage.addListener(m=>{if(m.type==='changed'||m.type==='context'&&m.tabId===tabId){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(busy||document.querySelector('.model-picker [aria-expanded=true]')){deferredRefresh=true;return;}load(view==='report').catch(e=>toast(e.message,'error'));},180);}if(m.type==='view'&&m.tabId===tabId){view=m.view==='settings'?'settings':'report';render();}});
 async function start(){if(!tabId){const tabs=await chrome.tabs.query({active:true,currentWindow:true,url:'https://app.weavy.ai/*'});tabId=tabs[0]?.id||null;}if(tabId&&view!=='settings'){const saved=await chrome.storage.session.get('view:'+tabId);view=saved['view:'+tabId]||view;}if(!['report','catalog','settings','data'].includes(view))view='report';await load();}
 function showBootError(e){main.removeAttribute('aria-busy');main.replaceChildren(el('div',{class:'notice is-error',role:'alert'},el('p',{},'Не удалось открыть данные: '+e.message),actions(btn('Повторить',()=>{main.setAttribute('aria-busy','true');main.replaceChildren(el('div',{class:'loading-state',role:'status'},'Загрузка данных…'));return start().catch(showBootError);},'primary'))));}
-if(typeof ResizeObserver!=='undefined')new ResizeObserver(entries=>document.documentElement.style.setProperty('--topbar-height',entries[0].target.getBoundingClientRect().height+'px')).observe(document.querySelector('.topbar'));
+const topbar=document.querySelector('.topbar');
+if(topbar&&typeof ResizeObserver!=='undefined')new ResizeObserver(entries=>{const h=entries[0].borderBoxSize?.[0]?.blockSize??entries[0].target.getBoundingClientRect().height;document.documentElement.style.setProperty('--topbar-height',h+'px');}).observe(topbar);
 start().catch(showBootError);

@@ -45,8 +45,10 @@ function features(s){
 function similarity(a,b){
  if(!a||!b)return 0;if(a===b)return 1;
  const fa=features(a),fb=features(b),aa=fa.tokens,bb=fb.tokens,ga=fa.grams,gb=fb.grams;
- const shared=[...aa].filter(t=>bb.has(t)).length,overlap=shared/(aa.size+bb.size-shared||1);
- const dice=2*[...ga].filter(g=>gb.has(g)).length/(ga.size+gb.size||1);
+ let shared=0;for(const t of aa)if(bb.has(t))shared++;
+ const overlap=shared/(aa.size+bb.size-shared||1);
+ let sharedGrams=0;for(const g of ga)if(gb.has(g))sharedGrams++;
+ const dice=2*sharedGrams/(ga.size+gb.size||1);
  let score=.55*dice+.35*overlap+.1*Number(fa.first===fb.first);
  if(fa.numbers&&fb.numbers&&fa.numbers!==fb.numbers)score-=.2;
  let changed=fa.variants^fb.variants,diff=0;while(changed){changed&=changed-1;diff++;}score-=Math.min(.2,diff*.06);

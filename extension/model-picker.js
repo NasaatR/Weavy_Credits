@@ -1,6 +1,7 @@
 import {findModelMatch,modelIdentity,rankModels} from './model-matching.js';
 let nextId=0;
 let closeActive=null;
+export function closeActivePicker(){closeActive?.();}
 
 export function modelMenuPosition(anchor,viewport,desiredHeight=300){
  const margin=8,gap=6,width=Math.min(Math.max(anchor.width,240),Math.max(0,viewport.width-margin*2));
@@ -19,7 +20,7 @@ export function modelPicker({entries,value='',fallbackValue='',suggestedFor='',s
  const control=make('div',{class:'model-picker-control'}),list=make('div',{id:id+'-list',class:'model-options',role:'listbox','aria-label':'Модели по названию'}),status=make('div',{id:id+'-status',class:'model-picker-status','aria-live':'polite'});
  list.hidden=true;search.value=value||fallbackValue;
  const automatic={name:'Определять автоматически',model:'',hint:'Убрать это уточнение',aliases:[]};
- let matches=[],options=[],active=-1,saving=false,restoreFocus=false,listening=false;
+ let matches=[],options=[],active=-1,saving=false,restoreFocus=false,listening=false,moveFrame=null;
  const viewport=()=>({width:globalThis.window?.visualViewport?.width||globalThis.window?.innerWidth||document.documentElement.clientWidth||360,height:globalThis.window?.visualViewport?.height||globalThis.window?.innerHeight||document.documentElement.clientHeight||600});
  const position=()=>{
   if(list.hidden)return;
@@ -31,8 +32,8 @@ export function modelPicker({entries,value='',fallbackValue='',suggestedFor='',s
   for(const key of ['left','top','width','maxHeight'])list.style[key]=p[key]+'px';
   list.dataset.placement=p.placement;
  };
- const moved=e=>{if(e?.target===list||(e?.target?.nodeType&&list.contains(e.target)))return;position();};
- function stopWatching(){if(!listening)return;globalThis.window?.removeEventListener('resize',moved);globalThis.window?.removeEventListener('scroll',moved,true);listening=false;}
+ const moved=e=>{if(e?.target===list||(e?.target?.nodeType&&list.contains(e.target)))return;if(typeof requestAnimationFrame==='function'){if(moveFrame!==null)return;moveFrame=requestAnimationFrame(()=>{moveFrame=null;position();});}else position();};
+ function stopWatching(){if(moveFrame!==null&&typeof cancelAnimationFrame==='function'){cancelAnimationFrame(moveFrame);moveFrame=null;}if(!listening)return;globalThis.window?.removeEventListener('resize',moved);globalThis.window?.removeEventListener('scroll',moved,true);listening=false;}
  const close=()=>{try{list.hidePopover?.();}catch{}list.hidden=true;control.classList.remove('is-open');stopWatching();if(closeActive===close)closeActive=null;search.setAttribute('aria-expanded','false');search.removeAttribute('aria-activedescendant');search.value=value||fallbackValue;active=-1;onClose();};
  const activate=(i,scroll=true)=>{options[active]?.classList.remove('focused');active=i;const n=options[i];if(n){n.classList.add('focused');search.setAttribute('aria-activedescendant',n.id);if(scroll)n.scrollIntoView?.({block:'nearest'});}else search.removeAttribute('aria-activedescendant');};
  const choose=async entry=>{
@@ -50,13 +51,15 @@ export function modelPicker({entries,value='',fallbackValue='',suggestedFor='',s
   const matching=findModelMatch(q||suggestedFor,entries);
   status.dataset.state='help';
   status.textContent=matching.entry?.hasTariff===false?'Модель найдена, но тариф Weavy не получен.':matching.kind==='ambiguous'?'Есть несколько совпадений — какая модель использовалась?':matching.kind==='none'&&(q||suggestedFor||hints.length)?'Точного совпадения нет — выберите модель или уточните поиск.':'';
-  list.replaceChildren();options=[];active=-1;search.removeAttribute('aria-activedescendant');
+  options=[];active=-1;search.removeAttribute('aria-activedescendant');
+  const frag=document.createDocumentFragment();
   matches.forEach((entry,i)=>{const opt=make('div',{id:id+'-option-'+i,role:'option','aria-selected':String(entry.model===(value||fallbackValue)),class:'model-option'});
    opt.append(make('span',{class:'model-option-name'},entry.name));if(entry.hint)opt.append(make('small',{},(entry.similarity>=.5&&entry.similarity<1?'Похожее название · ':'')+entry.hint));
-   opt.onpointerdown=e=>e.preventDefault();opt.onclick=()=>choose(entry);opt.onpointermove=()=>{if(active!==i)activate(i,false);};list.append(opt);options.push(opt);
+   opt.onpointerdown=e=>e.preventDefault();opt.onclick=()=>choose(entry);opt.onpointermove=()=>{if(active!==i)activate(i,false);};frag.append(opt);options.push(opt);
   });
-  if(!matches.length)list.append(make('p',{class:'small muted'},'Нет такой модели. Попробуйте название или алиас.'));
-  if(remaining)list.append(make('p',{class:'small muted'},'Ещё '+remaining+' моделей — уточните поиск.'));
+  if(!matches.length)frag.append(make('p',{class:'small muted'},'Нет такой модели. Попробуйте название или алиас.'));
+  if(remaining)frag.append(make('p',{class:'small muted'},'Ещё '+remaining+' моделей — уточните поиск.'));
+  list.replaceChildren(frag);
   if(closeActive&&closeActive!==close)closeActive();closeActive=close;
   list.hidden=false;control.classList.add('is-open');search.setAttribute('aria-expanded','true');
   if(typeof list.showPopover==='function'){list.setAttribute('popover','manual');try{list.showPopover();}catch{list.removeAttribute('popover');}}

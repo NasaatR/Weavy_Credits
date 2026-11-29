@@ -23,3 +23,17 @@ test('cancel commits the last clamped point once and clears the translation',()=
  const h=harness();h.event(h.dock,'pointerdown');h.event(h.window,'pointermove',{clientX:1000,clientY:1000});h.event(h.window,'pointercancel');
  assert.deepEqual(h.saved,[{x:396,y:346}]);assert.equal(h.frames.size,0);assert.equal(h.dock.style.translate,'');h.event(h.dock,'lostpointercapture');assert.equal(h.saved.length,1);
 });
+test('window pointer listeners stay detached while idle and detach after drag or destroy',()=>{
+ const {window,document}=parseHTML('<html><body><div id="dock"><span>credits</span></div></body></html>');globalThis.window=window;
+ const counts={add:0,remove:0},origAdd=window.addEventListener.bind(window),origRem=window.removeEventListener.bind(window);
+ window.addEventListener=(t,fn,opts)=>{if(t==='pointermove')counts.add++;return origAdd(t,fn,opts);};
+ window.removeEventListener=(t,fn,opts)=>{if(t==='pointermove')counts.remove++;return origRem(t,fn,opts);};
+ const dock=document.querySelector('#dock');dock.getBoundingClientRect=()=>({left:20,top:30,width:200,height:50});
+ const control=attachDockDrag({dock,viewport:()=>({width:600,height:400}),save:()=>{},requestFrame:f=>1,cancelFrame:()=>{}});
+ assert.equal(counts.add,0);
+ const down=new window.Event('pointerdown',{bubbles:true,cancelable:true});Object.assign(down,{button:0,pointerId:1,clientX:40,clientY:50});dock.dispatchEvent(down);
+ assert.equal(counts.add,1);assert.equal(counts.remove,0);
+ const up=new window.Event('pointerup',{bubbles:true,cancelable:true});Object.assign(up,{pointerId:1});window.dispatchEvent(up);
+ assert.equal(counts.remove,1);
+ control.destroy();dock.dispatchEvent(down);assert.equal(counts.add,1);
+});
