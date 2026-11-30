@@ -249,3 +249,31 @@ test('Wave 2: command palette opens via topbar button or Ctrl+K, filters presets
  await tick();
  assert.ok(document.querySelector('#general-settings'));
 });
+
+test('Wave 3: layout-independent KeyboardEvent.code shortcuts work on Russian layout and pending settings flush on tab switch',async()=>{
+ await click('Отчёт');
+ // Ctrl+KeyK with Russian key 'л' opens Command Palette
+ const ruCtrlK=new window.Event('keydown',{bubbles:true,cancelable:true});
+ ruCtrlK.key='л';ruCtrlK.code='KeyK';ruCtrlK.ctrlKey=true;
+ document.dispatchEvent(ruCtrlK);await tick();
+ const dlg=document.querySelector('dialog.cmd-dialog');
+ assert.ok(dlg && dlg.open);
+ dlg.close();await tick();
+
+ // Slash ('/' or Russian '.') focuses active search input
+ const search=document.querySelector('[name=filter]');
+ let focused=false;search.focus=()=>{focused=true;};search.select=()=>{};
+ const ruSlash=new window.Event('keydown',{bubbles:true,cancelable:true});
+ ruSlash.key='.';ruSlash.code='Slash';
+ document.dispatchEvent(ruSlash);
+ assert.equal(focused,true);
+
+ // Typing title in Settings and immediately switching tabs flushes pending patch
+ await click('Настройки');
+ const titleInput=document.querySelector('[name=title]');
+ titleInput.value='WEAVY PRO';
+ titleInput.dispatchEvent(new window.Event('input',{bubbles:true}));
+ await click('Отчёт');
+ await tick();
+ assert.equal(state.settings.title,'WEAVY PRO');
+});

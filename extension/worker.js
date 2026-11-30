@@ -14,7 +14,7 @@ async function context(tabId){if(!Number.isInteger(tabId))return null;return (aw
 function trusted(sender){return !sender.tab&&sender.id===chrome.runtime.id&&sender.url?.startsWith(chrome.runtime.getURL(''));}
 function fromWeavy(sender){try{return sender.tab&&sender.id===chrome.runtime.id&&new URL(sender.url).origin==='https://app.weavy.ai';}catch{return false;}}
 const buckets=new Map();
-function limit(tab){const now=Date.now(),b=buckets.get(tab)||{at:now,n:0};if(now-b.at>60000){b.at=now;b.n=0;}b.n++;buckets.set(tab,b);return b.n<=3000;}
+function limit(tab){const now=Date.now();if(buckets.size>1000)for(const [k,v]of buckets)if(now-v.at>60000)buckets.delete(k);const b=buckets.get(tab)||{at:now,n:0};if(now-b.at>60000){b.at=now;b.n=0;}b.n++;buckets.set(tab,b);return b.n<=3000;}
 async function route(m,sender){
  const page=fromWeavy(sender),ui=trusted(sender);if(!page&&!ui)throw Error('Источник сообщения не разрешён');
  const allowed=['hello','capture','open','route','findResult'];if(page&&!allowed.includes(m.type))throw Error('Сообщение страницы не разрешено');
@@ -84,12 +84,24 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
  if(['get','hello'].includes(m.type)&&chrome.runtime.getManifest)maybeRefreshFx();
  queue=queue.then(()=>route(m,sender)).then(reply).catch(e=>reply({error:e.message||'Ошибка хранилища'}));return true;
 });
-chrome.runtime.onInstalled.addListener(()=>chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true}));
+chrome.runtime.onInstalled.addListener(()=>chrome.sidePanel?.setPanelBehavior?.({openPanelOnActionClick:true})?.catch?.(()=>{}));
+chrome.runtime.onStartup?.addListener?.(()=>chrome.sidePanel?.setPanelBehavior?.({openPanelOnActionClick:true})?.catch?.(()=>{}));
 chrome.tabs.onRemoved.addListener(id=>{buckets.delete(id);chrome.storage.session.remove(['tab:'+id,'pending:'+id,'view:'+id]);});
 
 let fxPending=false,fxLastAttempt=0;
-function maybeRefreshFx(){
+async function maybeRefreshFx(){
  if(fxPending||Date.now()-fxLastAttempt<6*3600000)return;
- fxPending=true;fxLastAttempt=Date.now();
- read().then(async s=>{if(s.settings.fxMode!=='auto')return;const q=await fetchCbrUsd();queue=queue.then(async()=>{const current=await read();if(current.settings.fxMode!=='auto')return;if(current.settings.rubPerUsd===q.rate&&current.settings.fxDate===q.date)return;current.settings={...current.settings,rubPerUsd:q.rate,fxDate:q.date,fxSource:q.source};await write(current);}).catch(()=>{});await queue;}).catch(()=>{}).finally(()=>{fxPending=false;});
+ fxPending=true;
+ try{
+  const stored=await chrome.storage?.session?.get?.('fxLastAttempt')?.catch?.(()=>null);
+  const last=Math.max(fxLastAttempt,Number(stored?.fxLastAttempt)||0);
+  if(Date.now()-last<6*3600000){fxLastAttempt=last;return;}
+  fxLastAttempt=Date.now();
+  await chrome.storage?.session?.set?.({fxLastAttempt})?.catch?.(()=>{});
+  const s=await queue.then(()=>read());
+  if(s.settings.fxMode!=='auto')return;
+  const q=await fetchCbrUsd();
+  queue=queue.then(async()=>{const current=await read();if(current.settings.fxMode!=='auto')return;if(current.settings.rubPerUsd===q.rate&&current.settings.fxDate===q.date)return;current.settings={...current.settings,rubPerUsd:q.rate,fxDate:q.date,fxSource:q.source};await write(current);}).catch(()=>{});
+  await queue;
+ }catch{}finally{fxPending=false;}
 }

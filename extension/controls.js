@@ -198,6 +198,8 @@ export function sliderWithInput({
 
   const hasValidNum = v => v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v));
   let currentRaw = clampRaw(hasValidNum(value) ? Number(value) : getDefault());
+  let lastCommittedRaw = currentRaw;
+  let hasPendingInput = false;
   let isDragging = false;
   let ignoreNextChange = false;
   let resetGeneration = 0;
@@ -304,8 +306,10 @@ export function sliderWithInput({
   const performReset = () => {
     resetGeneration++;
     isDragging = false;
+    hasPendingInput = false;
     ignoreNextChange = true;
     const def = clampRaw(getDefault());
+    lastCommittedRaw = def;
     syncVisuals(def, { skipTextIfFocused: false, shrinkRail: true });
     if (onReset) onReset(def);
     else onCommit?.(def);
@@ -349,6 +353,8 @@ export function sliderWithInput({
     const disp = Number(rangeInput.value);
     if (!Number.isFinite(disp)) return;
     const raw = clampRaw(mapFromDisplay(disp));
+    hasPendingInput = false;
+    lastCommittedRaw = raw;
     syncVisuals(raw, { skipTextIfFocused: false, shrinkRail: true });
     onCommit?.(currentRaw);
   });
@@ -358,7 +364,12 @@ export function sliderWithInput({
   });
 
   // Never attach dblclick reset to numInput — double-click inside numeric field selects text!
+  // Prevent mouse wheel from accidentally mutating focused numeric values while scrolling.
+  numInput.addEventListener('wheel', e => {
+    if (document.activeElement === numInput) e.preventDefault();
+  }, { passive: false });
   numInput.addEventListener('input', () => {
+    hasPendingInput = true;
     const rawText = numInput.value.trim().replace(',', '.');
     if (rawText === '' || rawText === '-' || rawText.endsWith('.')) return;
     const disp = Number(rawText);
@@ -382,15 +393,23 @@ export function sliderWithInput({
   const commitNumeric = () => {
     const rawText = numInput.value.trim().replace(',', '.');
     if (rawText === '') {
+      hasPendingInput = false;
       syncVisuals(currentRaw, { skipTextIfFocused: false, shrinkRail: true });
       return;
     }
     const disp = Number(rawText);
     if (!Number.isFinite(disp)) {
+      hasPendingInput = false;
       syncVisuals(currentRaw, { skipTextIfFocused: false, shrinkRail: true });
       return;
     }
     const clamped = clampRaw(mapFromDisplay(disp));
+    if (!hasPendingInput && Math.abs(clamped - lastCommittedRaw) < 1e-6) {
+      syncVisuals(clamped, { skipTextIfFocused: false, shrinkRail: true });
+      return;
+    }
+    hasPendingInput = false;
+    lastCommittedRaw = clamped;
     syncVisuals(clamped, { skipTextIfFocused: false, shrinkRail: true });
     onCommit?.(currentRaw);
   };
@@ -405,6 +424,7 @@ export function sliderWithInput({
       if (numInput.value.trim().replace(',', '.') !== currentText || numInput.hasAttribute('aria-invalid')) {
         e.preventDefault();
         e.stopPropagation();
+        hasPendingInput = false;
         syncVisuals(currentRaw, { skipTextIfFocused: false, shrinkRail: true });
         numInput.select?.();
       }
@@ -423,7 +443,10 @@ export function sliderWithInput({
     range: rangeInput,
     resetButton: resetBtn,
     getValue: () => currentRaw,
-    setValue: (v, opts) => syncVisuals(hasValidNum(v) ? Number(v) : getDefault(), opts),
+    setValue: (v, opts) => {
+      syncVisuals(hasValidNum(v) ? Number(v) : getDefault(), opts);
+      if (!hasPendingInput) lastCommittedRaw = currentRaw;
+    },
     reset: performReset
   };
 }
@@ -587,6 +610,8 @@ export function colorControl({
 }) {
   const uid = 'color-' + (++nextControlId);
   let currentHex = APPEARANCE.parseColor(value) || getDefault();
+  let lastCommittedHex = currentHex.toLowerCase();
+  let hasPendingColorText = false;
   let format = 'hex';
   let open = false;
   let baselineHex = currentHex;
@@ -817,6 +842,10 @@ export function colorControl({
     const parsed = APPEARANCE.parseColor(hex);
     if (!parsed) return;
     currentHex = parsed;
+    if (commit) {
+      hasPendingColorText = false;
+      lastCommittedHex = parsed.toLowerCase();
+    }
     syncUi({ skipTextIfFocused: !commit });
     if (commit) onCommit?.(currentHex);
     else onPreview?.(currentHex);
@@ -828,7 +857,8 @@ export function colorControl({
   });
 
   const positionPopover = () => {
-    if (!open || !swatchBtn.isConnected) return;
+    if (!open) return;
+    if (!swatchBtn.isConnected) { closePopover(false); return; }
     const rect = swatchBtn.getBoundingClientRect?.();
     if (!rect) return;
     const v = viewport();
@@ -844,12 +874,14 @@ export function colorControl({
   };
 
   const onOutsideDown = e => {
+    if (!swatchBtn.isConnected) { closePopover(false); return; }
     const target = e.target;
     if (popover.contains(target) || swatchBtn.contains(target)) return;
     closePopover(false);
   };
   const onDocKeyDown = e => {
     if (!open) return;
+    if (!swatchBtn.isConnected) { closePopover(false); return; }
     if (e.key === 'Escape') {
       if (e.defaultPrevented) return;
       if (e.target === textInput && (textInput.value !== APPEARANCE.formatColor(currentHex, format) || textInput.hasAttribute('aria-invalid'))) {
@@ -939,6 +971,7 @@ export function colorControl({
   swatchBtn.addEventListener('click', openPopover);
 
   textInput.addEventListener('input', () => {
+    hasPendingColorText = true;
     const parsed = APPEARANCE.parseColor(textInput.value);
     if (!parsed) {
       if (textInput.value.trim()) textInput.setAttribute('aria-invalid', 'true');
@@ -953,6 +986,11 @@ export function colorControl({
   const commitText = () => {
     const parsed = APPEARANCE.parseColor(textInput.value);
     if (!parsed) {
+      hasPendingColorText = false;
+      syncUi({ skipTextIfFocused: false });
+      return;
+    }
+    if (!hasPendingColorText && parsed.toLowerCase() === lastCommittedHex) {
       syncUi({ skipTextIfFocused: false });
       return;
     }
@@ -969,6 +1007,7 @@ export function colorControl({
       if (textInput.value !== expected || textInput.hasAttribute('aria-invalid')) {
         e.preventDefault();
         e.stopPropagation();
+        hasPendingColorText = false;
         syncUi({ skipTextIfFocused: false });
         textInput.select?.();
       }
@@ -977,7 +1016,9 @@ export function colorControl({
 
   resetBtn.addEventListener('click', () => {
     const def = getDefault();
+    hasPendingColorText = false;
     currentHex = def;
+    lastCommittedHex = def.toLowerCase();
     syncUi({ skipTextIfFocused: false });
     if (onReset) onReset(def);
     else onCommit?.(def);
@@ -994,6 +1035,7 @@ export function colorControl({
     getValue: () => currentHex,
     setValue: (v, opts) => {
       currentHex = APPEARANCE.parseColor(v) || getDefault();
+      if (!hasPendingColorText) lastCommittedHex = currentHex.toLowerCase();
       syncUi(opts);
     },
     closePopover

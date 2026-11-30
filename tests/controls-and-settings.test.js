@@ -431,3 +431,64 @@ test('floatingPosition clamps popovers inside tight 320x600 viewport bounds with
     assert.ok(pos.top >= 8 && pos.top + pos.maxHeight <= vp.height - 8, `anchorTop=${anchorTop} overflowed`);
   }
 });
+
+test('Wave 3: slider & color inputs deduplicate Enter+blur commits, block focused wheel, and detach orphaned popovers', () => {
+  const commits = [];
+  const s = sliderWithInput({
+    name: 'dockBlur',
+    label: 'Размытие',
+    value: 7,
+    defaultValue: 7,
+    railMin: 0,
+    railMax: 24,
+    min: 0,
+    max: 200,
+    step: 1,
+    onCommit: v => commits.push(v)
+  });
+  document.body.replaceChildren(s.el);
+
+  // Typing 15 + Enter + change + blur should emit exactly ONE commit (15)
+  s.input.value = '15';
+  s.input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const enter = new window.Event('keydown', { bubbles: true, cancelable: true });
+  enter.key = 'Enter';
+  s.input.dispatchEvent(enter);
+  s.input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  s.input.dispatchEvent(new window.Event('blur', { bubbles: true }));
+  assert.deepEqual(commits, [15]);
+
+  // Focused numeric input prevents accidental wheel scroll mutation
+  s.input.focus?.();
+  Object.defineProperty(document, 'activeElement', { value: s.input, configurable: true });
+  let wheelPrevented = false;
+  const wheel = new window.Event('wheel', { bubbles: true, cancelable: true });
+  wheel.preventDefault = () => { wheelPrevented = true; };
+  s.input.dispatchEvent(wheel);
+  assert.equal(wheelPrevented, true);
+  Object.defineProperty(document, 'activeElement', { value: document.body, configurable: true });
+
+  // Color control deduplicates Enter+blur and detaches listeners if disconnected while open
+  const colorCommits = [];
+  const c = colorControl({
+    name: 'accentColor',
+    label: 'Акцент',
+    value: '#ffffff',
+    defaultValue: '#ffffff',
+    onCommit: hex => colorCommits.push(hex)
+  });
+  document.body.replaceChildren(c.el);
+  c.input.value = '#141414';
+  c.input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  c.input.dispatchEvent(enter);
+  c.input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  c.input.dispatchEvent(new window.Event('blur', { bubbles: true }));
+  assert.deepEqual(colorCommits, ['#141414']);
+
+  c.swatch.click();
+  assert.equal(c.popover.hidden, false);
+  document.body.replaceChildren();
+  const outside = new window.Event('pointerdown', { bubbles: true });
+  document.dispatchEvent(outside);
+  assert.equal(c.popover.hidden, true);
+});

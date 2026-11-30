@@ -92,7 +92,7 @@ test('an observed model can be selected without promoting its current quote to a
  const model='vendor/synthetic-future-text',run=r({runId:'future-text',model:'Unknown text family',events:[],resultCount:1,createdAt:null});await send({type:'importRuns',runs:[run]});await send({type:'capture',native:{prices:[{name:'Synthetic future text',modelName:model,modelType:'anyllm',credits:7}]}},page(11));
  const reply=await send({type:'assignModel',key:runKey(run),scope:'run',target:model});assert.ok(!reply.error);const s=(await send({type:'get'})).state;assert.equal(s.modelAssignments[modelAssignmentKey(s.runs[runKey(run)])],model);assert.equal(cost(s.runs[runKey(run)],s.rates,s.mappings,s.modelAssignments).kind,'unknown');
 });
-test('undo and redo isolate mutated mappings and imported catalog rates',async()=>{
+ test('undo and redo isolate mutated mappings and imported catalog rates',async()=>{
  await send({type:'mapping',model:'Custom Alias',target:'Recraft V3'});
  assert.equal((await send({type:'get'})).state.mappings['Custom Alias'],'Recraft V3');
  await send({type:'undo'});assert.equal((await send({type:'get'})).state.mappings['Custom Alias'],undefined);
@@ -101,4 +101,18 @@ test('undo and redo isolate mutated mappings and imported catalog rates',async()
  await send({type:'catalog',rates:[rate]});assert.ok((await send({type:'get'})).state.rates.some(x=>x.id==='undo-cat-1'));
  await send({type:'undo'});assert.ok(!(await send({type:'get'})).state.rates.some(x=>x.id==='undo-cat-1'));
  await send({type:'redo'});assert.ok((await send({type:'get'})).state.rates.some(x=>x.id==='undo-cat-1'));
+});
+
+test('MV3 FX auto-refresh persists throttle timestamp in session storage across worker restarts',async()=>{
+ const oldFetch=globalThis.fetch,oldManifest=chrome.runtime.getManifest;
+ let fetches=0;
+ try{
+  chrome.runtime.getManifest=()=>({version:VERSION});
+  session.fxLastAttempt=Date.now();
+  await send({type:'settings',settings:{fxMode:'auto'}});
+  globalThis.fetch=async()=>{fetches++;throw Error('Should not fetch while throttled');};
+  await send({type:'get'});
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(fetches,0);
+ }finally{globalThis.fetch=oldFetch;chrome.runtime.getManifest=oldManifest;}
 });

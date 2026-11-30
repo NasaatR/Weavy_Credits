@@ -16,7 +16,7 @@ export function applyPageAppearance(settings) {
     '--text': fg,
     '--muted': fg + 'a6',
     '--border': fg + '24',
-    '--border-interactive': `color-mix(in srgb, ${fg} 38%, ${a.settingsPanelColor})`,
+    '--border-interactive': `color-mix(in srgb, ${fg} 48%, ${a.settingsPanelColor})`,
     '--accent': a.settingsAccentColor,
     '--accent-text': APPEARANCE.foreground(a.settingsAccentColor),
     '--pattern': a.settingsPatternEnabled
@@ -34,9 +34,10 @@ export function applyPageAppearance(settings) {
 
 export function appearanceSections(
   settings,
-  { el, btn, actions, save, saveSettings, download, onRefresh }
+  { el, btn, actions, save, saveSettings, download, onRefresh, registerFlush }
 ) {
   let value = APPEARANCE.snapshot(settings.appearance);
+  let savedValue = APPEARANCE.snapshot(settings.appearance);
   let customPresets = APPEARANCE.sanitizePresets(settings.customPresets);
   let timer = null;
   let busy = false;
@@ -73,8 +74,11 @@ export function appearanceSections(
   const getDefaultFor = key => {
     const promoted = settings.userDefaults?.appearance?.[key];
     if (promoted !== undefined) return promoted;
-    if (['settingsBgColor', 'settingsPanelColor', 'settingsAccentColor'].includes(key)) {
-      return APPEARANCE.themeDefaults(settings.theme === 'light' ? 'light' : currentTheme())[key];
+    if (key === 'settingsAccentColor') {
+      return APPEARANCE.themeDefaults(currentTheme())[key];
+    }
+    if (key === 'settingsBgColor' || key === 'settingsPanelColor') {
+      return APPEARANCE.themeDefaults(settings.theme === 'light' ? 'light' : 'dark')[key];
     }
     return APPEARANCE.defaults[key];
   };
@@ -166,6 +170,7 @@ export function appearanceSections(
     status.textContent = 'Сохранение…';
     try {
       await save(snapshot);
+      savedValue = snapshot;
       if (seq === saveSeq) {
         dirty = false;
         status.dataset.state = 'ok';
@@ -184,13 +189,28 @@ export function appearanceSections(
 
   const previewChange = (key, v) => {
     value = APPEARANCE.snapshot({ ...value, [key]: v });
-    dirty = true;
     paint();
+    if (APPEARANCE.equal(value, savedValue) && !busy) {
+      clearTimeout(timer);
+      dirty = false;
+      status.dataset.state = 'ok';
+      status.textContent = '✓ Сохранено';
+      return;
+    }
+    dirty = true;
     status.dataset.state = 'dirty';
     status.textContent = 'Есть несохранённые изменения…';
     clearTimeout(timer);
     timer = setTimeout(persist, 260);
   };
+
+  registerFlush?.(() => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+      if (dirty) return persist();
+    }
+  });
 
   const commitImmediate = nextValues => {
     clearTimeout(timer);

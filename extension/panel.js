@@ -62,6 +62,30 @@ let fixesSearch = '';
 let filesExpanded = null, loadSequence = 0, assignmentSequence = 0;
 let rowPageKey = '', rowPageLimit = 150, catalogPageKey = '', catalogPageLimit = 150;
 let displayState, displayModels = new WeakMap(), summaryState, summarySelection, summaryValue;
+let pendingFlushes = [], lastTopbarH = -1, lastStickyH = -1, stickyControlsObserver = null;
+const flushPendingSettings = () => {
+  const list = pendingFlushes;
+  pendingFlushes = [];
+  for (const fn of list) { try { fn?.(); } catch {} }
+};
+const updateStickyMetrics = () => {
+  const topbar = document.querySelector('.topbar');
+  const topH = topbar ? Math.round(topbar.getBoundingClientRect().height) : 0;
+  if (topH !== lastTopbarH && topH >= 0) {
+    lastTopbarH = topH;
+    document.documentElement.style.setProperty('--topbar-height', topH + 'px');
+  }
+  const controls = document.querySelector('.report-controls');
+  const isSticky = controls && typeof globalThis.getComputedStyle === 'function'
+    ? globalThis.getComputedStyle(controls).position === 'sticky'
+    : !!controls;
+  const ctrlH = isSticky ? Math.round(controls.getBoundingClientRect().height) : 0;
+  const stickyH = topH + ctrlH;
+  if (stickyH !== lastStickyH && stickyH >= 0) {
+    lastStickyH = stickyH;
+    document.documentElement.style.setProperty('--sticky-offset', stickyH + 'px');
+  }
+};
 
 // Ephemeral pre-flight batch estimator state (strictly separate from historical runs).
 let estimatorOpen = false, estimatorModel = '', estimatorSearch = '', estimatorCount = 1, estimatorParams = {}, planItems = [];
@@ -129,7 +153,15 @@ const btn = (label, fn, cls = '') => el('button', {
 }, label);
 const note = t => el('div', { class: 'notice' }, t);
 const field = (label, ctrl) => el('label', { class: 'field' }, el('span', {}, label), ctrl);
-const input = (name, value, type = 'text', props = {}) => el('input', { name, type, value: value ?? '', ...props });
+const input = (name, value, type = 'text', props = {}) => {
+  const n = el('input', { name, type, value: value ?? '', ...props });
+  if (type === 'number') {
+    n.addEventListener('wheel', e => {
+      if (document.activeElement === n) e.preventDefault();
+    }, { passive: false });
+  }
+  return n;
+};
 const actions = (...nodes) => el('div', { class: 'actions' }, ...nodes);
 
 function toast(t, tone = 'info') {
@@ -234,8 +266,11 @@ async function load(renderNow = true) {
 
 function render() {
   if (!state) return;
+  flushPendingSettings();
   closeActivePicker();
   closeActiveColorPicker();
+  stickyControlsObserver?.disconnect?.();
+  stickyControlsObserver = null;
   main.removeAttribute('aria-busy');
   for (const b of navButtons) {
     b.classList.toggle('active', b.dataset.view === view);
@@ -246,6 +281,12 @@ function render() {
   else if (view === 'catalog') renderCatalog();
   else if (view === 'data') { renderData(); appendNativeData(); }
   else renderReport();
+  const controls = document.querySelector('.report-controls');
+  if (controls && typeof ResizeObserver !== 'undefined') {
+    stickyControlsObserver = new ResizeObserver(updateStickyMetrics);
+    stickyControlsObserver.observe(controls);
+  }
+  updateStickyMetrics();
 }
 
 const selectedRuns = () => Object.values(state.runs).filter(r => selected.has(fileKey(r)));
@@ -452,8 +493,9 @@ function unknownPanel(sum) {
   const list = el('div', { class: 'model-fix-list' }), count = el('p', { class: 'small muted' });
   const draw = () => {
     list.replaceChildren();
+    const fq = fixesSearch.trim().toLowerCase();
     const matches = [...groups]
-      .filter(([k, rr]) => [k, ...rr.flatMap(r => [r.nodeName, sourceModelName(r), modelOf(r), state.files[fileKey(r)]?.name])].join(' ').toLowerCase().includes(fixesSearch.toLowerCase()))
+      .filter(([k, rr]) => !fq || [k, ...rr.flatMap(r => [r.nodeName, sourceModelName(r), modelOf(r), state.files[fileKey(r)]?.name])].join(' ').toLowerCase().includes(fq))
       .sort((a, b) => (sourceModelName(a[1][0]) || a[0]).localeCompare(sourceModelName(b[1][0]) || b[0], 'ru', { numeric: true, sensitivity: 'base' }));
 
     for (const [k, rr] of matches.slice(0, 6)) {
@@ -624,7 +666,8 @@ function filePicker() {
   const list = el('div', { class: 'files' });
   const draw = () => {
     list.replaceChildren();
-    const files = Object.entries(state.files).filter(([k, f]) => (f.name + ' ' + f.fileId).toLowerCase().includes(fileSearch.toLowerCase()));
+    const q = fileSearch.trim().toLowerCase();
+    const files = Object.entries(state.files).filter(([k, f]) => !q || (f.name + ' ' + f.fileId).toLowerCase().includes(q));
     for (const [k, f] of files) {
       const fullName = f.name || f.fileId;
       const c = el('input', { type: 'checkbox', checked: selected.has(k) });
@@ -664,6 +707,7 @@ function saveSet() {
   $('#rateBody').append(field('Название набора', name), el('div', { class: 'dialog-footer' }, btn('Отмена', () => d.close()), btn('Сохранить', async () => { await mutate({ type: 'set', name: name.value, files: [...selected] }); d.close(); }, 'primary')));
   bindDialogReturnFocus(d, opener);
   d.showModal();
+  name.focus?.();
 }
 
 function budgetEditor(value) {
@@ -736,12 +780,13 @@ function estimatorSection(allModels, ms) {
   fillModelOptions();
 
   // Up to 4 priced models actively used in the currently selected Weavy files.
+  const pricedModelSet = new Set(pricedModels.map(modelValue));
   const projectModelNames = [];
   const seenProj = new Set();
   for (const r of selectedRuns()) {
     const m = modelOf(r);
     if (!m || m === 'Модель неизвестна' || seenProj.has(m)) continue;
-    if (pricedModels.some(e => modelValue(e) === m)) {
+    if (pricedModelSet.has(m)) {
       seenProj.add(m);
       projectModelNames.push(m);
       if (projectModelNames.length >= 4) break;
@@ -1179,7 +1224,8 @@ function drawRows(sum) {
   const pageKey = JSON.stringify([group, filter, onlyUnknown, nodeModel, rowsSort, [...selected].sort()]), pageSize = group === 'runs' ? 250 : 150;
   if (pageKey !== rowPageKey) { rowPageKey = pageKey; rowPageLimit = pageSize; }
   const more = count => btn('Показать ещё ' + Math.min(pageSize, count - rowPageLimit), () => { const top = window.scrollY; rowPageLimit += pageSize; drawRows(sum); if (Number.isFinite(top)) window.scrollTo?.({ top, behavior: 'instant' }); }, 'load-more');
-  const rows = sum.rows.filter(r => (!onlyUnknown || needsPrecision(r.cost)) && (!nodeModel || modelOf(r) === nodeModel) && [modelOf(r), r.model, r.nodeName, r.nodeId, r.runId].join(' ').toLowerCase().includes(filter.toLowerCase())).sort(compareRows);
+  const q = filter.trim().toLowerCase();
+  const rows = sum.rows.filter(r => (!onlyUnknown || needsPrecision(r.cost)) && (!nodeModel || modelOf(r) === nodeModel) && (!q || [modelOf(r), r.model, r.nodeName, r.nodeId, r.runId].join(' ').toLowerCase().includes(q))).sort(compareRows);
   if (!rows.length) {
     out.append(el('div', { class: 'empty' }, el('strong', {}, 'Запусков пока нет'), selected.size ? 'Измените фильтр или загрузите историю.' : 'Выберите файлы для отчёта.'));
     return;
@@ -1345,8 +1391,15 @@ function renderSettings() {
     generalStatus.dataset.state = 'dirty';
     generalStatus.textContent = 'Есть несохранённые изменения…';
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => commitPatch(patch), 280);
+    saveTimer = setTimeout(() => { saveTimer = null; commitPatch(patch); }, 280);
   };
+  pendingFlushes.push(() => {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      if (Object.keys(draft).length) return commitPatch(draft);
+    }
+  });
 
   const form = el('form', { class: 'settings-form section', id: 'general-settings' });
   const getGeneralDefault = key => s.userDefaults?.general?.[key] ?? DEFAULTS[key];
@@ -1539,6 +1592,21 @@ function renderSettings() {
     e.preventDefault();
     const checkedPlan = form.querySelector('[name=creditPlan]:checked')?.value || s.creditPlan;
     const checkedFx = form.querySelector('[name=fxMode]:checked')?.value || s.fxMode;
+    const rawUsd = moneyUi.usdInput.value.trim(), rawRub = moneyUi.rubInput.value.trim();
+    const usdVal = rawUsd === '' ? null : Number(rawUsd.replace(',', '.'));
+    const rubVal = rawRub === '' ? null : Number(rawRub.replace(',', '.'));
+    if (usdVal !== null && (!Number.isFinite(usdVal) || usdVal < 0)) {
+      moneyUi.usdInput.setAttribute('aria-invalid', 'true');
+      toast('Цена 10 000 кредитов должна быть неотрицательным числом.', 'error');
+      return;
+    }
+    if (rubVal !== null && (!Number.isFinite(rubVal) || rubVal < 0)) {
+      moneyUi.rubInput.setAttribute('aria-invalid', 'true');
+      toast('Курс RUB/USD должен быть неотрицательным числом.', 'error');
+      return;
+    }
+    moneyUi.usdInput.removeAttribute('aria-invalid');
+    moneyUi.rubInput.removeAttribute('aria-invalid');
     const settings = {
       title: titleInput.value.trim() || DEFAULTS.title,
       fontSize: fontSizeCtrl.getValue(),
@@ -1546,8 +1614,8 @@ function renderSettings() {
       budgetAlertPercent: budgetAlertCtrl.getValue(),
       creditPlan: checkedPlan,
       fxMode: checkedFx,
-      usdPer10k: moneyUi.usdInput.value === '' ? null : Number(moneyUi.usdInput.value),
-      rubPerUsd: moneyUi.rubInput.value === '' ? null : Number(moneyUi.rubInput.value)
+      usdPer10k: usdVal,
+      rubPerUsd: rubVal
     };
     for (const sw of switchControls) settings[sw.input.name] = sw.input.checked;
     try {
@@ -1563,6 +1631,7 @@ function renderSettings() {
     ...appearanceSections(s, {
       el, btn, field, input, actions, download,
       onRefresh: () => render(),
+      registerFlush: fn => pendingFlushes.push(fn),
       save: async value => {
         await rpc({ type: 'settings', settings: { appearance: value } });
         state.settings.appearance = value;
@@ -1661,6 +1730,7 @@ function openRate(model) {
   );
   bindDialogReturnFocus(d, opener);
   if (!d.open) d.showModal();
+  search.focus?.();
 }
 
 function moneyControls(s, { onChange } = {}) {
@@ -1834,6 +1904,7 @@ function openCustom(model, old = null) {
   body.append(form);
   bindDialogReturnFocus(d, opener);
   if (!d.open) d.showModal();
+  rate.focus?.();
 }
 
 function renderData() {
@@ -1890,7 +1961,8 @@ function appendNativeData() {
   const qsearch = input('priceSearch', '', 'search', { placeholder: 'Найти модель в текущем каталоге', 'aria-label': 'Поиск цены модели' }), list = el('div', {});
   const draw = () => {
     list.replaceChildren();
-    const rows = quotes.filter(q => (q.name + ' ' + q.modelName).toLowerCase().includes(qsearch.value.toLowerCase()));
+    const qq = qsearch.value.trim().toLowerCase();
+    const rows = quotes.filter(q => !qq || (q.name + ' ' + q.modelName).toLowerCase().includes(qq));
     for (const q of rows.slice(0, 80)) {
       list.append(el('div', { class: 'row' }, el('div', { class: 'rowtop' }, el('strong', {}, q.name || q.modelName), el('span', {}, fmt(q.price) + ' кр.' + (q.isPerSecond === true ? ' / с' : ' — правило требует проверки'))), el('p', { class: 'small muted' }, 'Получено ' + date(q.observedAt) + (q.isByok ? ' · BYOK' : '')), btn('Взять за основу тарифа', () => openCustom(q.modelName || q.name, { model: q.modelName || q.name, rate: q.price, unit: q.isPerSecond === true ? 'second' : 'run', validFrom: q.observedAt, source: 'Текущая цена menu.price из Weavy, ' + q.observedAt + '; условия нужно сверить', conditions: {} }))));
     }
@@ -1924,12 +1996,13 @@ const toggleTheme = () => {
 $('#theme').onclick = toggleTheme;
 
 function buildPaletteCommands() {
+  const focusNav = v => document.querySelector(`.topnav [data-view="${v}"]`)?.focus?.();
   const cmds = [
-    { id: 'nav-report', group: 'Навигация', title: 'Отчёт по расходам', subtitle: 'Сводка, бюджет и ноды', shortcut: '1', keywords: 'report отчёт сводка', run: () => { view = 'report'; render(); } },
-    { id: 'nav-catalog', group: 'Навигация', title: 'Тарифы моделей и калькулятор сметы', subtitle: 'Цены моделей и смета до запуска', shortcut: '2', keywords: 'catalog смета тарифы калькулятор', run: () => { view = 'catalog'; render(); } },
-    { id: 'nav-settings', group: 'Навигация', title: 'Настройки и оформление', subtitle: 'Монохром, слайдеры, тарифы, пресеты', shortcut: '3', keywords: 'settings настройки оформление', run: () => { view = 'settings'; render(); } },
-    { id: 'nav-data', group: 'Навигация', title: 'Данные и диагностика', subtitle: 'Импорт, экспорт, схемы Weavy', shortcut: '4', keywords: 'data данные диагностика импорт', run: () => { view = 'data'; render(); } },
-    { id: 'act-estimator', group: 'Смета и расчёт', title: 'Открыть калькулятор сметы до запуска', subtitle: 'Расчёт серии генераций до старта', keywords: 'estimator смета план', run: () => { view = 'catalog'; estimatorOpen = true; render(); document.querySelector('.estimator-card')?.scrollIntoView?.({ block: 'nearest' }); } }
+    { id: 'nav-report', group: 'Навигация', title: 'Отчёт по расходам', subtitle: 'Сводка, бюджет и ноды', shortcut: '1', keywords: 'report отчёт сводка', run: () => { view = 'report'; render(); focusNav('report'); } },
+    { id: 'nav-catalog', group: 'Навигация', title: 'Тарифы моделей и калькулятор сметы', subtitle: 'Цены моделей и смета до запуска', shortcut: '2', keywords: 'catalog смета тарифы калькулятор', run: () => { view = 'catalog'; render(); focusNav('catalog'); } },
+    { id: 'nav-settings', group: 'Навигация', title: 'Настройки и оформление', subtitle: 'Монохром, слайдеры, тарифы, пресеты', shortcut: '3', keywords: 'settings настройки оформление', run: () => { view = 'settings'; render(); focusNav('settings'); } },
+    { id: 'nav-data', group: 'Навигация', title: 'Данные и диагностика', subtitle: 'Импорт, экспорт, схемы Weavy', shortcut: '4', keywords: 'data данные диагностика импорт', run: () => { view = 'data'; render(); focusNav('data'); } },
+    { id: 'act-estimator', group: 'Смета и расчёт', title: 'Открыть калькулятор сметы до запуска', subtitle: 'Расчёт серии генераций до старта', keywords: 'estimator смета план', run: () => { view = 'catalog'; estimatorOpen = true; render(); const est = document.querySelector('.estimator-card'); est?.scrollIntoView?.({ block: 'nearest' }); (est?.querySelector('[name=estimatorSearch]') || est?.querySelector('summary'))?.focus?.(); } }
   ];
 
   if (!state) return cmds;
@@ -1997,7 +2070,11 @@ function buildPaletteCommands() {
 
 const cmdBtn = $('#commandPaletteBtn');
 if (cmdBtn) {
-  cmdBtn.onclick = () => openCommandPalette({ commands: buildPaletteCommands(), triggerEl: cmdBtn });
+  cmdBtn.onclick = () => {
+    closeActiveColorPicker();
+    closeActivePicker();
+    openCommandPalette({ commands: buildPaletteCommands(), triggerEl: cmdBtn });
+  };
 }
 
 for (const [index, b] of navButtons.entries()) {
@@ -2013,27 +2090,32 @@ for (const [index, b] of navButtons.entries()) {
 }
 
 document.addEventListener?.('keydown', e => {
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K' || e.key === 'л' || e.key === 'Л')) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyK' || ['k', 'K', 'л', 'Л'].includes(e.key))) {
     if (document.querySelector('dialog[open]')) return;
     e.preventDefault();
+    closeActiveColorPicker();
+    closeActivePicker();
     openCommandPalette({ commands: buildPaletteCommands(), triggerEl: document.activeElement });
     return;
   }
   if (document.querySelector('dialog[open]')) return;
   const target = e.target;
   const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
-  if (e.key === '?' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (((e.code === 'Slash' && e.shiftKey) || e.key === '?') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
+    closeActiveColorPicker();
+    closeActivePicker();
     openCommandPalette({ commands: buildPaletteCommands(), triggerEl: document.activeElement });
     return;
   }
-  if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (((e.code === 'Slash' && !e.shiftKey) || e.key === '/') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const search = document.querySelector('[name=filter], [name=catalogBrowse], [name=estimatorSearch]');
     if (search) { e.preventDefault(); search.focus?.(); search.select?.(); }
     return;
   }
   const views = ['report', 'catalog', 'settings', 'data'];
-  const idx = ['1', '2', '3', '4'].indexOf(e.key);
+  let idx = ['1', '2', '3', '4'].indexOf(e.key);
+  if (idx < 0 && !e.shiftKey) idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
   if (idx >= 0 && ((e.altKey && !e.ctrlKey && !e.metaKey) || (!typing && !e.ctrlKey && !e.metaKey && !e.altKey))) {
     e.preventDefault();
     view = views[idx];
@@ -2079,11 +2161,10 @@ function showBootError(e) {
   main.replaceChildren(el('div', { class: 'notice is-error', role: 'alert' }, el('p', {}, 'Не удалось открыть данные: ' + e.message), actions(btn('Повторить', () => { main.setAttribute('aria-busy', 'true'); main.replaceChildren(el('div', { class: 'loading-state', role: 'status' }, 'Загрузка данных…')); return start().catch(showBootError); }, 'primary'))));
 }
 
+window.addEventListener?.('pagehide', flushPendingSettings);
+
 const topbar = document.querySelector('.topbar');
 if (topbar && typeof ResizeObserver !== 'undefined') {
-  new ResizeObserver(entries => {
-    const h = entries[0].borderBoxSize?.[0]?.blockSize ?? entries[0].target.getBoundingClientRect().height;
-    document.documentElement.style.setProperty('--topbar-height', h + 'px');
-  }).observe(topbar);
+  new ResizeObserver(updateStickyMetrics).observe(topbar);
 }
 start().catch(showBootError);

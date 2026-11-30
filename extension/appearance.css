@@ -140,3 +140,20 @@
 /* No layout reads/writes for each pointermove; translate is a separate layer. */
 .dock { cursor: grab; }
 .dock.is-dragging { cursor: grabbing; will-change: translate; }
+
+@media (forced-colors: active) {
+  :is(.dock, #dock-preview-box) {
+    border: 1px solid CanvasText !important;
+  }
+  :is(.dock, #dock-preview-box) button {
+    border: 1px solid ButtonText;
+  }
+  :is(.dock, #dock-preview-box) button:focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+  :is(.dock, #dock-preview-box) [data-wcr-role="primary"] {
+    background: Highlight !important;
+    color: HighlightText !important;
+  }
+}

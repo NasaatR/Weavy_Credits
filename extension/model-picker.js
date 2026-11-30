@@ -24,7 +24,7 @@ export function modelPicker({entries,value='',fallbackValue='',suggestedFor='',s
  const viewport=()=>({width:globalThis.window?.visualViewport?.width||globalThis.window?.innerWidth||document.documentElement.clientWidth||360,height:globalThis.window?.visualViewport?.height||globalThis.window?.innerHeight||document.documentElement.clientHeight||600});
  const position=()=>{
   if(list.hidden)return;
-  if(!search.isConnected){stopWatching();return;}
+  if(!search.isConnected){close();return;}
   const rect=search.getBoundingClientRect?.();if(!rect)return;
   const v=viewport(),initial=modelMenuPosition(rect,v);
   list.style.width=initial.width+'px';

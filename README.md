@@ -6,7 +6,7 @@ Chrome Manifest V3 extension for tracking and estimating credit usage from saved
 
 ## Download and install
 
-Version **2.0.0**, Chrome **116+**. [Download the ready-to-load ZIP](https://github.com/NasaatR/Weavy_Credits/raw/refs/heads/main/downloads/WEAVY-CREDITS-2.0.0.zip). The archive contains **`WEAVY-CREDITS-2.0.0/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (unpacked developer extension, not Chrome Web Store signed; no build tools required to install).
+Version **2.0.1**, Chrome **116+**. [Download the ready-to-load ZIP](https://github.com/NasaatR/Weavy_Credits/raw/refs/heads/main/downloads/WEAVY-CREDITS-2.0.1.zip) (`SHA256SUMS` verified in `downloads/`). The archive contains **`WEAVY-CREDITS-2.0.1/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (unpacked developer extension, not Chrome Web Store signed; no build tools required to install).
 
 1. Extract the archive completely.
 2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
@@ -17,14 +17,18 @@ Version **2.0.0**, Chrome **116+**. [Download the ready-to-load ZIP](https://git
 
 ## Key features
 
-- **Strict `R=G=B` monochrome & semantic controls:** Pure neutral gray surfaces across dark and light modes (`#141414` / `#1e1e1e` / `#2b2b2b` and `#f4f4f4` / `#ffffff`) with theme-matched `color-scheme` and overlays, radio cards (`creditPlan`), segmented controls (`fxMode`, `accentMode`), and `role="switch"` toggles.
-- **Command Palette (`Ctrl+K` / `Cmd+K` or `⌘K`):** Monochrome quick-action palette to jump between tabs, switch dock presets, toggle dark/light theme or Weavy floating dock, focus any loaded project file, load pre-flight estimator templates, or copy reports/settings without mouse hunting.
-- **Pre-flight estimator, workflow templates & budget guardrail:** Collapse-ready **Калькулятор сметы до запуска** in *Тарифы моделей* includes live model filtering, active-project model chips, one-click workflow templates (plus custom saved templates in `settings.estimatorTemplates`), `−`/`+` batch steppers, session draft persistence, and a live **Budget Impact Guardrail** (`current% → projected%`) against the active project budget.
-- **Sliders, unbounded exact inputs & double-click reset:** Visual settings (`fontSize`, `panelScale`, `budgetAlertPercent`, dock geometry, page dot pattern) pair range sliders with exact numeric fields supporting out-of-rail values, `Escape` revert on invalid edits, and double-click slider reset (`touch-action: manipulation`, plus `↺` button parity and numeric text-selection isolation).
-- **Compact themed color editor (`HEX` / `RGB` / `HSL` / `OKLCH`):** Clickable swatch + editable color field + reset button, expanding into a viewport-clamped `R=G=B` popover with focus trapping, neutral/contrast cues, arrow-key swatch grid, and `Escape` focus return.
-- **Settings snapshot diff (`Merge` vs `Replace`) & default promotion:** Copy portable allowlisted JSON (`schemaVersion: 1`, explicit `0`/`false`, zero secrets/paths) with manual-copy fallback; paste/import partial or full snapshots with readable `old → new` diff preview, save custom presets, or promote to personal defaults (`Мои по умолчанию`).
+- **Strict `R=G=B` monochrome & WCAG 2.2 AA polish:** Pure neutral gray surfaces across dark and light themes (`#141414` / `#1e1e1e` / `#2b2b2b` and `#f4f4f4` / `#ffffff`) with `>= 3.0:1` light/dark interactive borders, `>= 24×24 px` hit targets, `320 px` reflow even at `36 px` text scale, `scroll-padding-top` focus clearance under sticky headers, and `@media (forced-colors: active)` High Contrast borders.
+- **Command Palette (`Ctrl+K` / `Cmd+K` / `?`):** Layout-independent (`KeyboardEvent.code`) monochrome palette — works even on Russian keyboard layouts — to switch tabs, toggle theme or floating Weavy dock, apply dock presets, jump to loaded project files, load estimator templates, or copy summaries/audits.
+- **Pre-flight estimator, templates & budget guardrail:** Collapse-ready **Калькулятор сметы до запуска** in *Тарифы моделей* features live model filtering, active-project model chips, one-click workflow templates (plus custom templates in `settings.estimatorTemplates`), `−`/`+` batch steppers, session draft persistence, and a live **Budget Impact Guardrail** (`current% → projected%`).
+- **Sliders, unbounded inputs & double-click reset:** Visual settings (`fontSize`, `panelScale`, `budgetAlertPercent`, dock geometry, background dot grid) pair sliders with exact decimal inputs supporting out-of-rail values, `wheel` accidental-scroll blocking, `Enter`/`blur` commit deduplication, `Escape` draft revert, and double-click slider reset (`touch-action: manipulation`, plus `↺` button parity).
+- **Compact themed color editor (`HEX` / `RGB` / `HSL` / `OKLCH`):** Swatch button + editable multi-format field + reset button opening a viewport-clamped `R=G=B` popover with `Tab` focus trap, neutral/contrast cues, arrow-key swatch grid, and `Escape` focus return.
+- **Settings snapshot copy/paste (`Merge` vs `Replace`) & default promotion:**
+  1. Click **Копировать настройки** (or **Копировать оформление**) to copy a portable allowlisted JSON snapshot (`schemaVersion: 1`, explicit `0`/`false`, zero secrets or local paths, with manual-copy dialog fallback).
+  2. Click **Вставить / импорт**, paste JSON (or load `.json`), inspect the line-by-line `old → new` diff in **Обновить указанные** (*Merge*) or **Заменить все** (*Replace*) mode, then click **Применить сейчас**, **Сохранить как пресет**, or **Сделать по умолчанию** (*Мои по умолчанию*).
 
 ## Keyboard shortcuts
+
+Shortcuts use physical `KeyboardEvent.code`, so `Ctrl+K`, `/`, `?`, and `1`–`4` work regardless of active EN/RU keyboard layout.
 
 | Shortcut | Action |
 | --- | --- |
@@ -33,9 +37,11 @@ Version **2.0.0**, Chrome **116+**. [Download the ready-to-load ZIP](https://git
 | `/` | Focus active search input |
 | `Escape` | Revert invalid partial input or close active menu / color popover / modal |
 
-## Package validation and Defender
+## Package validation, lifecycle & Defender
 
-`node scripts/audit-runtime.mjs` verifies local imports, CSP (`script-src 'self'; object-src 'none'`), minimal permissions (`sidePanel`, `storage`), host restrictions (`app.weavy.ai`, `www.cbr.ru`), and absence of dynamic execution. The Windows CI job updates Microsoft Defender signatures and scans both the distributed ZIP and extracted runtime files, publishing SHA-256 and scan output in [GitHub Actions](https://github.com/NasaatR/Weavy_Credits/actions).
+- `node scripts/audit-runtime.mjs` verifies local imports, CSP (`script-src 'self'; object-src 'none'`), minimal permissions (`sidePanel`, `storage`), host restrictions (`app.weavy.ai`, `www.cbr.ru`), and absence of dynamic code execution.
+- MV3 Service Worker throttles CBR FX auto-refreshes across idle restarts via `chrome.storage.session`, flushes pending settings on tab switch/`pagehide`, and cleans up content polling intervals on `pagehide`.
+- The Windows CI job updates Microsoft Defender signatures and scans both the distributed ZIP and extracted runtime files, publishing SHA-256 and scan output in [GitHub Actions](https://github.com/NasaatR/Weavy_Credits/actions).
 
 ## Accuracy, permissions and data
 
@@ -55,6 +61,6 @@ npm run preview      # synthetic UI server at http://127.0.0.1:18765 (?width=320
 npm run package      # deterministic ZIP in downloads/
 ```
 
-**Verified checks (2.0.0):** `npm run build` / `python build.py`, `node scripts/audit-runtime.mjs` (27 JS files), `npm test` (281 synthetic extension/DOM tests), `npm run test:reference` (10 reference analyzer test files), `npm run package` (`WEAVY-CREDITS-2.0.0.zip` + `SHA256SUMS`), and live headless Chrome CDP inspection at `420×760` dark, `320×600` light, `320×600` `font=22`, and `320×600` `font=36` (`scrollWidth <= clientWidth`, `R=G=B` computed surfaces, zero console/runtime errors, `Ctrl+K` command palette, real mouse double-click slider reset, color popover viewport bounds + `OKLCH` + `Tab` trap + `Escape` focus return, partial snapshot diff preview, and estimator template layout). Authenticated live Weavy billing remains outside local synthetic verification. See [testing notes](docs/TESTING.md) and [project guidance](AGENTS.md).
+**Verified checks (2.0.1):** `npm run build` / `python build.py`, `node scripts/audit-runtime.mjs` (27 JS files), `npm test` (285 synthetic extension/DOM tests), `npm run test:reference` (10 reference analyzer test files), `npm run package` (`WEAVY-CREDITS-2.0.1.zip` + `SHA256SUMS`), and live headless Chrome CDP inspection at `420×760` dark, `320×600` light, `320×600` `font=22`, and `320×600` `font=36` across all 4 tabs (`body.scrollWidth <= clientWidth` / `0 px` overflow, `>= 3.27:1` light interactive borders, `0` sub-`24×24` interactive targets, `scroll-padding-top` clearance, `R=G=B` surfaces, Russian `Ctrl+KeyK` layout shortcut, zero console/runtime errors). Authenticated live Weavy billing remains outside local synthetic verification. See [testing notes](docs/TESTING.md) and [project guidance](AGENTS.md).
 
 Maintained by [NasaatR](https://github.com/NasaatR). Made by Nasaat. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
