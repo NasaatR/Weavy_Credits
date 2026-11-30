@@ -295,3 +295,74 @@ test('Wave 3.2: negative currency inputs mark aria-invalid without overwriting v
  await tick();
  assert.equal(state.settings.usdPer10k,95);
 });
+
+test('Wave 4: time-window & status quick-filter chips, pace strip, daily breakdown, and command palette filters work end-to-end',async()=>{
+ const todayIso=new Date().toISOString();
+ const weekIso=new Date(Date.now()-3*86400000).toISOString();
+ const oldIso=new Date(Date.now()-45*86400000).toISOString();
+ state.runs={};state.modelAssignments={};state.rates=[];
+ addRuns(state,[
+  {workspaceId:'w',fileId:'f',runId:'w4-today',nodeId:'n1',nodeName:'Today Node',model:'Recraft V3',status:'completed',createdAt:todayIso,events:[{id:'tx-t1',kind:'debit',credits:25}]},
+  {workspaceId:'w',fileId:'f',runId:'w4-week',nodeId:'n2',nodeName:'Week Node',model:'Seedream V5 Edit',status:'completed',createdAt:weekIso,resultCount:1},
+  {workspaceId:'w',fileId:'f',runId:'w4-old',nodeId:'n3',nodeName:'Old Node',model:'Unknown Custom',status:'completed',createdAt:oldIso,resultCount:1}
+ ]);
+ await click('Данные');await click('Обновить');await click('Отчёт');
+
+ // Pace strip shows Today & 7d metrics in Hero; daily breakdown renders in details
+ const pace=document.querySelector('.pace-strip');
+ assert.ok(pace&&pace.textContent.includes('Сегодня: 25 кр.')&&pace.textContent.includes('7 дн.: ≈ 29 кр.'));
+ assert.ok(document.querySelector('.daily-spend')&&document.querySelectorAll('.daily-row').length>=2);
+
+ // Clicking 'Сегодня' chip & 'По моделям' tab preserves focus on the re-rendered control
+ const prevFocus=window.HTMLElement.prototype.focus;
+ let activeEl=document.body;
+ const prevDesc=Object.getOwnPropertyDescriptor(document,'activeElement');
+ Object.defineProperty(document,'activeElement',{get:()=>activeEl,configurable:true});
+ window.HTMLElement.prototype.focus=function(){activeEl=this;};
+ try{
+  const todayChip=button('Сегодня');
+  todayChip.focus();
+  assert.equal(activeEl?.dataset?.periodId,'today');
+  todayChip.click();await tick();
+  assert.equal(activeEl?.dataset?.periodId,'today');
+  assert.ok(activeEl!==todayChip,'new re-rendered chip receives focus');
+  assert.equal(document.querySelector('.total').firstChild.textContent,'25');
+  assert.ok(document.querySelector('.hero').textContent.includes('сегодня'));
+
+  const modelTab=button('По моделям');
+  modelTab.focus();
+  modelTab.click();await tick();
+  assert.equal(activeEl?.dataset?.groupId,'models');
+  assert.ok(activeEl!==modelTab,'new re-rendered tab receives focus');
+  const nodeTab=button('По нодам');
+  nodeTab.click();await tick();
+ }finally{
+  window.HTMLElement.prototype.focus=prevFocus;
+  if(prevDesc)Object.defineProperty(document,'activeElement',prevDesc);
+  else delete document.activeElement;
+ }
+
+ // Clicking '7 дн.' chip shows 29 (25 actual + 4 Seedream estimate)
+ await click('7 дн.');
+ assert.equal(document.querySelector('.total').firstChild.textContent,'≈ 29');
+
+ // Reset back to 'Всё время' via Command Palette filter command
+ document.querySelector('#commandPaletteBtn').click();await tick();
+ const dlg=document.querySelector('dialog.cmd-dialog');
+ assert.ok(dlg&&dlg.open);
+ const inp=dlg.querySelector('.cmd-input');
+ inp.value='за всё время';inp.dispatchEvent(new window.Event('input',{bubbles:true}));
+ const enterEv=new window.Event('keydown',{bubbles:true});enterEv.key='Enter';enterEv.preventDefault=()=>{};
+ inp.dispatchEvent(enterEv);await tick();
+ assert.equal(document.querySelector('.total').firstChild.textContent,'≈ 29');
+ assert.ok(document.querySelector('.hero').textContent.includes('сохранённая история'));
+ assert.ok(document.querySelector('.hero').textContent.includes('1 записей без оценки'));
+
+ // Status chip 'Списания (1)' filters rows cleanly to actual debit runs only
+ const actualChip=[...document.querySelectorAll('.filter-chip')].find(b=>b.textContent.startsWith('Списания'));
+ assert.ok(actualChip);
+ actualChip.click();await tick();
+ const rowsText=document.querySelector('#rows').textContent;
+ assert.ok(rowsText.includes('Today Node'));
+ assert.ok(!rowsText.includes('Old Node'));
+});

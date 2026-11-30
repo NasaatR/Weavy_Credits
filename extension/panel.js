@@ -50,11 +50,21 @@ import {
   resolvedModel,
   sourceModelName
 } from './core.js';
+import {
+  PERIOD_FILTERS,
+  STATUS_FILTERS,
+  filterRunsByPeriod,
+  filterRowsByStatus,
+  computeStatusCounts,
+  computeDailySpend,
+  computePaceMetrics
+} from './report-analytics.js';
 
 const $ = s => document.querySelector(s), main = $('#main'), navButtons = [...document.querySelectorAll('[data-view]')];
 let state, context, tabId = Number(new URLSearchParams(location.search).get('tab')) || null;
 let view = new URLSearchParams(location.search).get('view') || 'report';
 let selected = new Set(), lastActive = null, group = 'nodes', filter = '', onlyUnknown = false;
+let periodFilter = 'all', statusFilter = 'all';
 let fileSearch = '', nodeModel = '', unknownIndex = -1, busy = 0, rowsSort = 'unresolved';
 let catalogSearch = '', catalogSort = 'name', catalogFilter = 'all', deferredRefresh = false;
 const recentlyAssigned = new Set();
@@ -76,10 +86,17 @@ const updateStickyMetrics = () => {
     document.documentElement.style.setProperty('--topbar-height', topH + 'px');
   }
   const controls = document.querySelector('.report-controls');
-  const isSticky = controls && typeof globalThis.getComputedStyle === 'function'
-    ? globalThis.getComputedStyle(controls).position === 'sticky'
-    : !!controls;
-  const ctrlH = isSticky ? Math.round(controls.getBoundingClientRect().height) : 0;
+  let ctrlH = 0;
+  if (controls) {
+    const measuredCtrl = Math.round(controls.getBoundingClientRect().height);
+    const vpH = globalThis.window?.innerHeight || document.documentElement.clientHeight || 600;
+    const tooTall = topH + measuredCtrl > Math.round(vpH * 0.5);
+    controls.classList.toggle('is-unpinned', tooTall);
+    const isSticky = !tooTall && (typeof globalThis.getComputedStyle === 'function'
+      ? globalThis.getComputedStyle(controls).position === 'sticky'
+      : true);
+    ctrlH = isSticky ? measuredCtrl : 0;
+  }
   const stickyH = topH + ctrlH;
   if (stickyH !== lastStickyH && stickyH >= 0) {
     lastStickyH = stickyH;
@@ -149,7 +166,7 @@ function el(tag, attrs = {}, ...children) {
 const btn = (label, fn, cls = '') => el('button', {
   type: 'button',
   class: cls,
-  onClick: async () => { try { await fn(); } catch (e) { toast(e.message, 'error'); } }
+  onClick: async e => { try { await fn(e); } catch (err) { toast(err.message, 'error'); } }
 }, label);
 const note = t => el('div', { class: 'notice' }, t);
 const field = (label, ctrl) => el('label', { class: 'field' }, el('span', {}, label), ctrl);
@@ -304,6 +321,16 @@ const summary = () => {
   }
   return summaryValue;
 };
+const periodSummary = () => {
+  const allSum = summary();
+  if (periodFilter === 'all') return { sum: allSum, allSum, excludedUndated: 0 };
+  const { runs, excludedUndated } = filterRunsByPeriod(selectedRuns(), periodFilter);
+  return {
+    sum: summarize(runs, state.rates, state.mappings, state.modelAssignments),
+    allSum,
+    excludedUndated
+  };
+};
 const moneySettings = () => effectiveMoneySettings(state.settings, workspaceIds(), state.native?.accountPrices || {});
 
 function moneyBlock(value, maxValue = null, ms = moneySettings()) {
@@ -317,7 +344,7 @@ function moneyBlock(value, maxValue = null, ms = moneySettings()) {
   );
 }
 
-function renderBudgetMeter(budget, sum, ms) {
+function renderBudgetMeter(budget, sum, ms, titlePrefix = 'Бюджет') {
   const alertPct = state.settings.budgetAlertPercent ?? 80;
   const spent = sum.actual + sum.estimateCentral;
   const maxSpent = sum.actual + sum.estimateMax;
@@ -349,13 +376,40 @@ function renderBudgetMeter(budget, sum, ms) {
     el(
       'div',
       { class: 'budget-head' },
-      el('strong', {}, `Бюджет ${fmt(budget)} кр.`),
+      el('strong', {}, `${titlePrefix} ${fmt(budget)} кр.`),
       el('span', { class: 'budget-pct' }, `${pct}%`)
     ),
     el('div', { class: 'budget-bar', role: 'progressbar', 'aria-valuenow': String(fillWidth), 'aria-valuemin': '0', 'aria-valuemax': '100' },
       el('i', { style: `width:${fillWidth}%` })
     ),
     el('p', { class: 'budget-status' }, statusText)
+  );
+}
+
+function dailySpendBreakdown(sum, ms) {
+  const daily = computeDailySpend(sum.rows, { maxDays: 7 });
+  if (!daily.days.length) return null;
+  const peak = daily.maxDayCredits || 1;
+  return el(
+    'div',
+    { class: 'daily-spend' },
+    el('p', { class: 'small muted' }, `Расход по дням (последние ${daily.days.length} дн. активности):`),
+    ...daily.days.map(d => {
+      const share = d.totalCredits > 0 ? Math.max(4, Math.round(d.totalCredits / peak * 100)) : 0;
+      const m = money(d.totalCredits, ms);
+      const [yy, mm, dd] = d.dateKey.split('-');
+      const prefix = d.estimateCount > 0 ? '≈ ' : '';
+      return el(
+        'div',
+        { class: 'daily-row' },
+        el('div', { class: 'daily-head' },
+          el('span', {}, `${dd}.${mm}.${yy} · ${d.runsCount} зап.` + (d.unknownCount ? ` (${d.unknownCount} ?)` : '')),
+          el('strong', {}, `${prefix}${fmt(d.totalCredits)} кр.` + (m.rub != null ? ` · ${fmt(m.rub)} ₽` : ''))
+        ),
+        el('div', { class: 'top-model-bar' }, el('i', { style: `width:${share}%` }))
+      );
+    }),
+    daily.undatedCount ? el('p', { class: 'small muted' }, `Записей без даты запуска: ${daily.undatedCount}.`) : null
   );
 }
 
@@ -391,29 +445,83 @@ function topModelBreakdown(sum, ms) {
 }
 
 function renderReport() {
-  const sum = summary(), total = reportTotal(sum), ms = moneySettings();
+  const { sum, allSum, excludedUndated } = periodSummary();
+  const total = reportTotal(sum), ms = moneySettings();
+  const activePeriodMeta = PERIOD_FILTERS.find(p => p.id === periodFilter) || PERIOD_FILTERS[0];
+  const periodSuffix = periodFilter === 'all' ? 'сохранённая история' : activePeriodMeta.label.toLowerCase();
+
   const hero = el(
     'section',
     { class: 'hero' },
-    el('div', { class: 'label' }, sum.estimateCount ? 'Оценка расхода · сохранённая история' : sum.actualCount ? 'Фактические списания · доступная часть' : 'Расход · данных недостаточно'),
+    el('div', { class: 'label' }, sum.estimateCount ? `Оценка расхода · ${periodSuffix}` : sum.actualCount ? `Фактические списания · ${periodSuffix}` : `Расход · ${periodFilter === 'all' ? 'данных недостаточно' : periodSuffix}`),
     el('div', { class: 'total' }, total === null ? '—' : (sum.estimateCount ? '≈ ' : '') + fmt(total), el('small', {}, 'кредитов')),
     moneyBlock(total, null, ms)
   );
+  if (allSum.total > 0) {
+    const pace = computePaceMetrics(allSum.rows);
+    if (pace.datedRuns > 0) {
+      const mkPaceBtn = (pid, label, data) => {
+        const active = periodFilter === pid;
+        const valText = data.runs === 0 ? '0 кр.' : (data.hasEstimate ? '≈ ' : '') + fmt(data.credits) + ' кр.';
+        const b = el('button', {
+          type: 'button',
+          class: 'pace-chip' + (active ? ' is-active' : ''),
+          'data-pace-id': pid,
+          'aria-pressed': String(active),
+          onClick: () => {
+            const hadFocus = document.activeElement === b;
+            periodFilter = active ? 'all' : pid;
+            render();
+            if (hadFocus) document.querySelector(`.pace-chip[data-pace-id="${pid}"]`)?.focus?.({ preventScroll: true });
+          }
+        }, `${label}: ${valText} (${data.runs})`);
+        return b;
+      };
+      hero.append(el('div', { class: 'pace-strip', role: 'group', 'aria-label': 'Быстрый срез расхода по окнам времени' },
+        mkPaceBtn('today', 'Сегодня', pace.today),
+        mkPaceBtn('7d', '7 дн.', pace.week),
+        ...(periodFilter !== 'all' ? [el('button', {
+          type: 'button',
+          class: 'pace-chip',
+          onClick: e => {
+            const hadFocus = document.activeElement === e.currentTarget;
+            periodFilter = 'all';
+            render();
+            if (hadFocus) (document.querySelector('.pace-chip') || document.querySelector('.filter-chip[data-period-id="all"]'))?.focus?.({ preventScroll: true });
+          }
+        }, '× Сбросить период')] : [])
+      ));
+    } else if (periodFilter !== 'all') {
+      hero.append(el('div', { class: 'pace-strip' },
+        el('button', {
+          type: 'button',
+          class: 'pace-chip',
+          onClick: e => {
+            const hadFocus = document.activeElement === e.currentTarget;
+            periodFilter = 'all';
+            render();
+            if (hadFocus) document.querySelector('.filter-chip[data-period-id="all"]')?.focus?.({ preventScroll: true });
+          }
+        }, '× Сбросить период')
+      ));
+    }
+  }
   if (sum.estimateCount) hero.append(el('p', { class: 'small muted' }, 'Средняя оценка по доступным тарифам. Источники и границы расчёта — в подробностях.'));
   if (sum.estimateCount && !sum.actualCount) hero.append(el('p', { class: 'small muted' }, 'Фактические списания и полнота истории не подтверждены.'));
   if (sum.excluded) hero.append(el('p', { class: 'small muted' }, 'Технических запусков вне расходов: ' + sum.excluded + '.'));
+  if (excludedUndated) hero.append(el('p', { class: 'small muted' }, `Без даты запуска вне периода: ${excludedUndated}.`));
   if (sum.unknown) hero.append(el('p', { class: 'warn small' }, sum.unknown + ' записей без оценки. Итог может быть выше.'));
-  if (!sum.total) hero.append(el('p', { class: 'muted small' }, 'Нет данных о запусках. Это не означает нулевой расход.'));
+  if (!sum.total) hero.append(el('p', { class: 'muted small' }, periodFilter === 'all' ? 'Нет данных о запусках. Это не означает нулевой расход.' : 'За выбранный период запусков не найдено.'));
 
   const budgetKey = key(...[...selected].sort()), budget = state.budgets[budgetKey];
-  if (budget !== undefined) hero.append(renderBudgetMeter(budget, sum, ms));
+  if (budget !== undefined) hero.append(renderBudgetMeter(budget, allSum, ms, periodFilter === 'all' ? 'Бюджет' : 'Бюджет (всего)'));
 
   hero.append(el('p', { class: 'small muted' }, (ms.creditSource || CREDIT_PLANS.find(p => p.id === state.settings.creditPlan)?.name || 'Своя цена кредита') + ' · курс ' + (state.settings.fxMode === 'auto' ? 'ЦБ на ' + state.settings.fxDate : 'задан вручную')));
   main.append(hero);
 
   if (sum.unknown || sum.rows.some(r => recentlyAssigned.has(fixKey(r)))) main.append(unknownPanel(sum));
   if (sum.estimateCount) main.append(precisionPanel(sum));
-  if (!sum.total && !state.native?.lastSeen) main.append(note('Ожидаю данные Weavy. После обновления расширения перезагрузите страницу проекта. Встроенный адаптер распознаёт файлы, записи запусков и текущие цены.'));
+  if (!allSum.total && !state.native?.lastSeen) main.append(note('Ожидаю данные Weavy. После обновления расширения перезагрузите страницу проекта. Встроенный адаптер распознаёт файлы, записи запусков и текущие цены.'));
   main.append(filePicker());
 
   const details = el(
@@ -428,6 +536,7 @@ function renderReport() {
     ].map(([v, l]) => el('div', { class: 'metric' }, el('strong', {}, String(v)), l))),
     el('div', { class: 'progress' }, el('i', { style: 'width:' + (sum.total ? (sum.actualCount + sum.singleCount) / sum.total * 100 : 0) + '%' })),
     topModelBreakdown(sum, ms),
+    dailySpendBreakdown(sum, ms),
     el('p', { class: 'small muted' }, 'Записей: ' + sum.total + ' · нод: ' + sum.nodes + '. Зелёная шкала не включает диапазоны. История: частичная, полнота не подтверждена. Последнее обновление: ' + date(state.updatedAt)),
     el('p', { class: 'small muted' }, '10 000 кр. = ' + fmt(ms.usdPer10k) + ' USD · 1 USD = ' + fmt(state.settings.rubPerUsd, 4) + ' RUB. Округление только при отображении.'),
     el('p', { class: 'small muted' }, 'Деньги — эквивалент по выбранной цене кредита и текущему курсу, не история платежей. Списания учитываются только по операциям debit со стабильным ID; предварительная цена в итог не входит.')
@@ -445,7 +554,13 @@ function renderReport() {
   const controls = el('section', { class: 'report-controls', 'aria-label': 'Вид и поиск генераций' });
   const tabs = el('div', { class: 'tabs', role: 'group', 'aria-label': 'Группировка генераций' });
   for (const [id, label] of [['models', 'По моделям'], ['nodes', 'По нодам'], ['runs', 'По запускам']]) {
-    const b = btn(label, () => { group = id; render(); }, group === id ? 'active' : '');
+    const b = btn(label, e => {
+      const hadFocus = document.activeElement === e.currentTarget;
+      group = id;
+      render();
+      if (hadFocus) document.querySelector(`.tabs [data-group-id="${id}"]`)?.focus?.({ preventScroll: true });
+    }, group === id ? 'active' : '');
+    b.dataset.groupId = id;
     b.setAttribute('aria-pressed', String(group === id));
     tabs.append(b);
   }
@@ -454,10 +569,56 @@ function renderReport() {
 
   const search = input('filter', filter, 'search', { placeholder: 'Модель, нода или ID запуска (/)', 'aria-label': 'Поиск запусков' });
   search.oninput = () => { filter = search.value; drawRows(sum); };
-  const check = el('input', { type: 'checkbox', checked: onlyUnknown });
-  check.onchange = () => { onlyUnknown = check.checked; drawRows(sum); };
   const sorting = sortControl(rowsSort, v => { rowsSort = v; drawRows(sum); });
-  controls.append(el('div', { class: 'toolbar' }, search, sorting), el('label', { class: 'check small' }, check, 'Только без точного расчёта'));
+
+  const statusCounts = computeStatusCounts(sum.rows);
+  const periodBar = el('div', { class: 'chip-group', role: 'group', 'aria-label': 'Фильтр по периоду' });
+  for (const pf of PERIOD_FILTERS) {
+    const active = periodFilter === pf.id;
+    const chip = el('button', {
+      type: 'button',
+      class: 'filter-chip' + (active ? ' is-active' : ''),
+      'data-period-id': pf.id,
+      'aria-pressed': String(active),
+      onClick: () => {
+        const hadFocus = document.activeElement === chip;
+        periodFilter = pf.id;
+        render();
+        if (hadFocus) document.querySelector(`.filter-chip[data-period-id="${pf.id}"]`)?.focus?.({ preventScroll: true });
+      }
+    }, pf.shortLabel);
+    periodBar.append(chip);
+  }
+
+  const statusBar = el('div', { class: 'chip-group', role: 'group', 'aria-label': 'Фильтр по статусу расчёта' });
+  const statusChips = new Map();
+  for (const sf of STATUS_FILTERS) {
+    const active = statusFilter === sf.id;
+    const cnt = statusCounts[sf.id] ?? 0;
+    const chip = el('button', {
+      type: 'button',
+      class: 'filter-chip' + (active ? ' is-active' : ''),
+      'data-status-id': sf.id,
+      'aria-pressed': String(active),
+      onClick: () => {
+        statusFilter = sf.id;
+        onlyUnknown = sf.id === 'unresolved';
+        for (const [k, b] of statusChips) {
+          const isAct = k === statusFilter;
+          b.classList.toggle('is-active', isAct);
+          b.setAttribute('aria-pressed', String(isAct));
+        }
+        drawRows(sum);
+      }
+    }, `${sf.label} (${cnt})`);
+    statusChips.set(sf.id, chip);
+    statusBar.append(chip);
+  }
+
+  controls.append(
+    el('div', { class: 'toolbar' }, search, sorting),
+    el('div', { class: 'quick-filters' }, periodBar, statusBar)
+  );
 
   if (nodeModel) main.append(actions(el('span', { class: 'pill' }, nodeModel), btn('Сбросить модель', () => { nodeModel = ''; render(); })));
   if (sum.unknown) main.append(actions(btn('← Предыдущая без оценки', () => nextUnknown(-1)), btn('Следующая без оценки →', () => nextUnknown(1))));
@@ -652,7 +813,16 @@ function precisionPanel(sum) {
     for (const [model, g] of [...groups].sort((a, b) => b[1].spread - a[1].spread).slice(0, 10)) {
       box.append(el('div', { class: 'precision-row' }, el('strong', {}, model), el('p', { class: 'small' }, g.n + ' записей · разброс ' + fmt(g.spread) + ' кр.'), el('p', { class: 'small muted' }, [...g.reasons].join('; '))));
     }
-    box.append(actions(btn('Показать, что уточнить', () => { onlyUnknown = true; nodeModel = ''; filter = ''; group = 'runs'; render(); }), btn('Скачать проверку расчёта', exportPricingAudit)));
+    box.append(actions(btn('Показать, что уточнить', e => {
+      const hadFocus = document.activeElement === e?.currentTarget;
+      onlyUnknown = true;
+      statusFilter = 'unresolved';
+      nodeModel = '';
+      filter = '';
+      group = 'runs';
+      render();
+      if (hadFocus) document.querySelector('.filter-chip[data-status-id="unresolved"]')?.focus?.({ preventScroll: true });
+    }), btn('Скачать проверку расчёта', exportPricingAudit)));
   }
   return box;
 }
@@ -1226,11 +1396,12 @@ function drawRows(sum) {
   const out = $('#rows');
   if (!out) return;
   out.replaceChildren();
-  const pageKey = JSON.stringify([group, filter, onlyUnknown, nodeModel, rowsSort, [...selected].sort()]), pageSize = group === 'runs' ? 250 : 150;
+  const activeStatus = onlyUnknown && statusFilter === 'all' ? 'unresolved' : statusFilter;
+  const pageKey = JSON.stringify([group, filter, activeStatus, periodFilter, nodeModel, rowsSort, [...selected].sort()]), pageSize = group === 'runs' ? 250 : 150;
   if (pageKey !== rowPageKey) { rowPageKey = pageKey; rowPageLimit = pageSize; }
   const more = count => btn('Показать ещё ' + Math.min(pageSize, count - rowPageLimit), () => { const top = window.scrollY; rowPageLimit += pageSize; drawRows(sum); if (Number.isFinite(top)) window.scrollTo?.({ top, behavior: 'instant' }); }, 'load-more');
   const q = filter.trim().toLowerCase();
-  const rows = sum.rows.filter(r => (!onlyUnknown || needsPrecision(r.cost)) && (!nodeModel || modelOf(r) === nodeModel) && (!q || [modelOf(r), r.model, r.nodeName, r.nodeId, r.runId].join(' ').toLowerCase().includes(q))).sort(compareRows);
+  const rows = filterRowsByStatus(sum.rows, activeStatus).filter(r => (!nodeModel || modelOf(r) === nodeModel) && (!q || [modelOf(r), r.model, r.nodeName, r.nodeId, r.runId].join(' ').toLowerCase().includes(q))).sort(compareRows);
   if (!rows.length) {
     out.append(el('div', { class: 'empty' }, el('strong', {}, 'Запусков пока нет'), selected.size ? 'Измените фильтр или загрузите историю.' : 'Выберите файлы для отчёта.'));
     return;
@@ -1304,16 +1475,18 @@ function drawRows(sum) {
 
 async function showRun(r) { const result = await rpc({ type: 'find', key: runKey(r) }); toast(result.message); }
 async function nextUnknown(delta) {
-  const rows = summary().rows.filter(r => r.cost.kind === 'unknown');
+  const rows = periodSummary().sum.rows.filter(r => r.cost.kind === 'unknown');
   if (!rows.length) return;
   unknownIndex = (unknownIndex + delta + rows.length) % rows.length;
   await showRun(rows[unknownIndex]);
 }
 
-async function copySummary() {
-  const s = summary(), total = reportTotal(s), names = [...selected].map(k => state.files[k]?.name || k).join(', ');
+async function copySummary(e) {
+  const { sum: s } = periodSummary(), total = reportTotal(s), names = [...selected].map(k => state.files[k]?.name || k).join(', ');
+  const periodLabel = PERIOD_FILTERS.find(p => p.id === periodFilter)?.label || 'Всё время';
   const m = total === null ? { usd: null, rub: null } : money(total, moneySettings());
-  const text = `${state.settings.title}\nФайлы: ${names || 'не выбраны'}\n${s.estimateCount ? 'Средняя оценка' : 'Подтверждённый расход'}: ${total === null ? 'нет данных' : fmt(total)} кр. (${fmt(m.usd)} USD / ${fmt(m.rub)} RUB)\nПодтверждено списанием: ${s.actualCount}; по тарифам: ${s.estimateCount}; из них с диапазоном: ${s.rangeCount}.\nПокрытие: ${s.actualCount + s.estimateCount}/${s.total}, без оценки: ${s.unknown}. История частичная.\nДля диапазонов взята середина; точное списание не подтверждено.\n10 000 кр. = ${fmt(moneySettings().usdPer10k)} USD. 1 USD = ${fmt(state.settings.rubPerUsd, 4)} RUB.\nОбновлено: ${date(state.updatedAt)}`;
+  const text = `${state.settings.title}\nФайлы: ${names || 'не выбраны'}${periodFilter !== 'all' ? `\nПериод: ${periodLabel}` : ''}\n${s.estimateCount ? 'Средняя оценка' : 'Подтверждённый расход'}: ${total === null ? 'нет данных' : fmt(total)} кр. (${fmt(m.usd)} USD / ${fmt(m.rub)} RUB)\nПодтверждено списанием: ${s.actualCount}; по тарифам: ${s.estimateCount}; из них с диапазоном: ${s.rangeCount}.\nПокрытие: ${s.actualCount + s.estimateCount}/${s.total}, без оценки: ${s.unknown}. История частичная.\nДля диапазонов взята середина; точное списание не подтверждено.\n10 000 кр. = ${fmt(moneySettings().usdPer10k)} USD. 1 USD = ${fmt(state.settings.rubPerUsd, 4)} RUB.\nОбновлено: ${date(state.updatedAt)}`;
+  const triggerBtn = e?.currentTarget || document.activeElement;
   try {
     if (typeof navigator?.clipboard?.writeText !== 'function') throw Error('Clipboard unavailable');
     await navigator.clipboard.writeText(text);
@@ -1323,6 +1496,7 @@ async function copySummary() {
       getText: async () => text,
       filename: 'weavy-credits-summary.txt',
       download,
+      triggerBtn,
       dialogTitle: 'Сводка расхода',
       okMessage: 'Сводка скопирована.'
     })();
@@ -2110,6 +2284,11 @@ function buildPaletteCommands() {
   }
 
   cmds.push(
+    { id: 'filter-today', group: 'Фильтры отчёта', title: 'Отчёт: только за сегодня', subtitle: 'Сбросить фильтр можно в один клик', keywords: 'today сегодня фильтр период', run: () => { periodFilter = 'today'; view = 'report'; render(); focusNav('report'); } },
+    { id: 'filter-7d', group: 'Фильтры отчёта', title: 'Отчёт: за 7 дней', keywords: '7d неделя week фильтр период', run: () => { periodFilter = '7d'; view = 'report'; render(); focusNav('report'); } },
+    { id: 'filter-30d', group: 'Фильтры отчёта', title: 'Отчёт: за 30 дней', keywords: '30d месяц month фильтр период', run: () => { periodFilter = '30d'; view = 'report'; render(); focusNav('report'); } },
+    { id: 'filter-all', group: 'Фильтры отчёта', title: 'Отчёт: за всё время', keywords: 'all время сброс фильтр период', run: () => { periodFilter = 'all'; statusFilter = 'all'; onlyUnknown = false; view = 'report'; render(); focusNav('report'); } },
+    { id: 'filter-unresolved', group: 'Фильтры отчёта', title: 'Показать запуски без точного расчёта', subtitle: 'Неоценённые и диапазоны', keywords: 'unknown unresolved уточнить без тарифа', run: () => { statusFilter = 'unresolved'; onlyUnknown = true; view = 'report'; render(); focusNav('report'); } },
     { id: 'act-copy-summary', group: 'Действия', title: 'Копировать сводку отчёта', subtitle: 'Текст с кредитами, USD и RUB', keywords: 'copy summary сводка', run: () => copySummary() },
     { id: 'act-audit', group: 'Действия', title: 'Скачать проверку расчёта (JSON)', subtitle: 'Полный аудит без приватных промптов', keywords: 'audit аудит проверка', run: () => exportPricingAudit() },
     { id: 'act-import-snap', group: 'Действия', title: 'Вставить / импорт снимка настроек', subtitle: 'JSON diff и сохранение по умолчанию', keywords: 'snapshot import paste снимок импорт', run: () => { view = 'settings'; render(); [...document.querySelectorAll('button')].find(b => b.textContent === 'Вставить / импорт')?.click(); } },

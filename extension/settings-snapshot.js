@@ -279,16 +279,25 @@ export function resolveSnapshotPatch(parsed, currentSettings = {}, mode = 'merge
       Object.assign(patch, parsed.general);
     }
   }
-  if (parsed.appearance) {
+  const targetTheme = parsed.general?.theme;
+  const themeChanged = (targetTheme === 'light' || targetTheme === 'dark')
+    && (isReplace || targetTheme !== currentSettings?.theme);
+  const pageThemePatch = themeChanged ? APPEARANCE.themeDefaults(targetTheme) : null;
+
+  if (parsed.appearance || pageThemePatch) {
     const baseApp = isReplace
       ? {
           ...APPEARANCE.defaults,
-          ...(parsed.general?.theme === 'light' || (!parsed.general && currentSettings?.theme === 'light')
+          ...((targetTheme === 'light' || (!parsed.general && currentSettings?.theme === 'light'))
             ? APPEARANCE.themeDefaults('light')
             : {})
         }
       : APPEARANCE.snapshot(currentSettings?.appearance || APPEARANCE.defaults);
-    patch.appearance = APPEARANCE.snapshot({ ...baseApp, ...parsed.appearance });
+    patch.appearance = APPEARANCE.snapshot({
+      ...baseApp,
+      ...(pageThemePatch || {}),
+      ...(parsed.appearance || {})
+    });
   }
   return patch;
 }

@@ -114,7 +114,11 @@ export function copyTextWithFallback({
     close.onclick = () => dialog.close();
     dialog.addEventListener('close', () => {
       dialog.remove();
-      triggerBtn?.focus?.({ preventScroll: true });
+      if (triggerBtn && triggerBtn.isConnected) {
+        triggerBtn.focus?.({ preventScroll: true });
+      } else if (!document.querySelector('dialog[open]') && (!document.activeElement || document.activeElement === document.body)) {
+        (document.querySelector('.topnav button.active') || document.querySelector('#main'))?.focus?.({ preventScroll: true });
+      }
     }, { once: true });
 
     actions.append(retry, ...(download ? [save] : []), close);
@@ -308,6 +312,10 @@ export function sliderWithInput({
     isDragging = false;
     hasPendingInput = false;
     ignoreNextChange = true;
+    queueMicrotask(() => {
+      ignoreNextChange = false;
+      dragStartGen = resetGeneration;
+    });
     const def = clampRaw(getDefault());
     lastCommittedRaw = def;
     syncVisuals(def, { skipTextIfFocused: false, shrinkRail: true });

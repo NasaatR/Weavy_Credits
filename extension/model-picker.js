@@ -5,10 +5,12 @@ export function closeActivePicker(){closeActive?.();}
 
 export function modelMenuPosition(anchor,viewport,desiredHeight=300){
  const margin=8,gap=6,width=Math.min(Math.max(anchor.width,240),Math.max(0,viewport.width-margin*2));
- const below=Math.max(0,viewport.height-anchor.bottom-gap-margin),above=Math.max(0,anchor.top-gap-margin);
- const up=below<Math.min(desiredHeight,180)&&above>below,maxHeight=Math.min(300,up?above:below);
+ const maxLimit=Math.max(0,Math.min(300,viewport.height-margin*2));
+ const below=Math.max(0,Math.min(maxLimit,viewport.height-anchor.bottom-gap-margin)),above=Math.max(0,Math.min(maxLimit,anchor.top-gap-margin));
+ const up=below<Math.min(desiredHeight,180)&&above>below,maxHeight=Math.min(maxLimit,up?above:below);
  const height=Math.min(desiredHeight,maxHeight),left=Math.min(Math.max(margin,anchor.left),Math.max(margin,viewport.width-width-margin));
- return {left,top:up?Math.max(margin,anchor.top-gap-height):Math.min(anchor.bottom+gap,Math.max(margin,viewport.height-height-margin)),width,maxHeight,placement:up?'above':'below'};
+ const maxTop=Math.max(margin,viewport.height-height-margin),rawTop=up?anchor.top-gap-height:anchor.bottom+gap;
+ return {left,top:Math.min(maxTop,Math.max(margin,rawTop)),width,maxHeight,placement:up?'above':'below'};
 }
 
 // A single searchable field. Picking an option saves immediately; free text

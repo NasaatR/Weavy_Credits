@@ -25,7 +25,7 @@ export function diagnosticsCopy({getDiagnostics,download}){
   };
   save.onclick=()=>download('weavy-credits-diagnostics.json',text);
   close.onclick=()=>dialog.close();
-  dialog.addEventListener('close',()=>{dialog.remove();button.focus?.({preventScroll:true});},{once:true});
+  dialog.addEventListener('close',()=>{dialog.remove();if(button.isConnected)button.focus?.({preventScroll:true});else if(!document.querySelector('dialog[open]')&&(!document.activeElement||document.activeElement===document.body))(document.querySelector('.topnav button.active')||document.querySelector('#main'))?.focus?.({preventScroll:true});},{once:true});
   actions.append(retry,save,close);dialog.append(make('h2',{id:titleId},'Диагностика для отправки'),hint,area,actions);document.body.append(dialog);dialog.showModal();select();
  };
  button.onclick=async()=>{

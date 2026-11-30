@@ -492,3 +492,49 @@ test('Wave 3: slider & color inputs deduplicate Enter+blur commits, block focuse
   document.dispatchEvent(outside);
   assert.equal(c.popover.hidden, true);
 });
+
+test('Wave 4: slider ignoreNextChange clears asynchronously after dblclick, and general theme snapshot aligns page colors', async () => {
+  const commits = [];
+  const s = sliderWithInput({
+    name: 'dockBlur',
+    label: 'Размытие',
+    value: 15,
+    defaultValue: 7,
+    railMin: 0,
+    railMax: 24,
+    min: 0,
+    max: 200,
+    step: 1,
+    onCommit: v => commits.push(v)
+  });
+  document.body.replaceChildren(s.el);
+
+  // dblclick resets to 7 and blocks immediate synchronous change, then clears on microtask
+  s.range.dispatchEvent(new window.Event('dblclick', { bubbles: true }));
+  assert.equal(s.getValue(), 7);
+  s.range.value = '20';
+  s.range.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(s.getValue(), 7);
+
+  await Promise.resolve();
+  s.range.value = '18';
+  s.range.dispatchEvent(new window.Event('input', { bubbles: true }));
+  s.range.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(s.getValue(), 18);
+  assert.equal(commits.at(-1), 18);
+
+  // Snapshot with general.theme = 'light' without explicit page colors switches page colors cleanly
+  const darkBase = initial().settings;
+  const lightParsed = parseSettingsSnapshot('{"schemaVersion":1,"product":"weavy-credits","general":{"theme":"light"}}');
+  const resolved = resolveSnapshotPatch(lightParsed, darkBase, 'merge');
+  assert.equal(resolved.theme, 'light');
+  assert.equal(resolved.appearance.settingsBgColor, '#f4f4f4');
+  assert.equal(resolved.appearance.settingsPanelColor, '#ffffff');
+  assert.equal(resolved.appearance.settingsAccentColor, '#141414');
+
+  // Explicit appearance color overrides auto theme alignment
+  const explicitParsed = parseSettingsSnapshot('{"schemaVersion":1,"product":"weavy-credits","general":{"theme":"light"},"appearance":{"settingsBgColor":"#d4d4d4"}}');
+  const resolvedExplicit = resolveSnapshotPatch(explicitParsed, darkBase, 'merge');
+  assert.equal(resolvedExplicit.appearance.settingsBgColor, '#d4d4d4');
+  assert.equal(resolvedExplicit.appearance.settingsPanelColor, '#ffffff');
+});
