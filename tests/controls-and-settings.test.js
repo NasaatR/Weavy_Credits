@@ -426,10 +426,12 @@ test('partial snapshot import merges cleanly without clobbering light theme, sup
 test('floatingPosition clamps popovers inside tight 320x600 viewport bounds without overflowing', () => {
   const vp = { width: 320, height: 600 };
   for (const anchorTop of [20, 240, 480, 560]) {
-    const pos = floatingPosition({ left: 260, top: anchorTop, bottom: anchorTop + 34 }, vp, 272, 360);
+    const pos = floatingPosition({ left: 260, top: anchorTop, bottom: anchorTop + 34 }, vp, 272, 420);
     assert.ok(pos.left >= 8 && pos.left + pos.width <= vp.width - 8);
     assert.ok(pos.top >= 8 && pos.top + pos.maxHeight <= vp.height - 8, `anchorTop=${anchorTop} overflowed`);
   }
+  const tall = floatingPosition({ left: 20, top: 100, bottom: 134 }, { width: 480, height: 820 }, 272, 390);
+  assert.ok(tall.maxHeight >= 390 && tall.top + tall.maxHeight <= 820 - 8);
 });
 
 test('Wave 3: slider & color inputs deduplicate Enter+blur commits, block focused wheel, and detach orphaned popovers', () => {

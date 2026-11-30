@@ -27,7 +27,7 @@ export function floatingPosition(anchor, viewport, width = 264, height = 270) {
   const up = below < Math.min(height, 200) && above > below;
   const availHeight = up ? above : below;
   const left = Math.min(Math.max(margin, anchor.left), Math.max(margin, viewport.width - w - margin));
-  const maxHeightLimit = Math.max(120, Math.min(360, viewport.height - margin * 2));
+  const maxHeightLimit = Math.max(120, Math.min(420, viewport.height - margin * 2));
   const usedHeight = Math.min(height, Math.max(120, Math.min(maxHeightLimit, availHeight)));
   const maxTop = Math.max(margin, viewport.height - usedHeight - margin);
   const rawTop = up ? anchor.top - gap - usedHeight : anchor.bottom + gap;
@@ -870,9 +870,9 @@ export function colorControl({
     const rect = swatchBtn.getBoundingClientRect?.();
     if (!rect) return;
     const v = viewport();
-    const initial = floatingPosition(rect, v, 272, 330);
+    const initial = floatingPosition(rect, v, 272, 360);
     popover.style.width = initial.width + 'px';
-    const measuredH = Math.min(360, Math.max(260, popover.scrollHeight || 330));
+    const measuredH = Math.min(420, Math.max(260, popover.scrollHeight ? popover.scrollHeight + 4 : 360));
     const pos = floatingPosition(rect, v, 272, measuredH);
     popover.style.left = pos.left + 'px';
     popover.style.top = pos.top + 'px';

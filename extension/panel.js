@@ -1602,8 +1602,8 @@ function renderSettings() {
 
   const pasteBtn = btn('Вставить / импорт', () => {
     openSettingsSnapshotDialog({
-      currentSettings: state.settings,
-      getStatus: () => (generalStatus.dataset.state === 'dirty' ? 'pending' : 'saved'),
+      currentSettings: { ...state.settings, ...draft },
+      getStatus: () => (generalStatus.dataset.state === 'dirty' || generalStatus.dataset.state === 'saving' ? 'pending' : 'saved'),
       download,
       triggerBtn: pasteBtn,
       onApply: applyParsedSnapshot,
@@ -1629,7 +1629,9 @@ function renderSettings() {
   });
 
   const promoteCurrentBtn = btn('Сделать моими по умолчанию', async () => {
-    const userDefaults = promoteToUserDefaults(state.settings);
+    const snapshotSource = { ...state.settings, ...draft };
+    flushPendingSettings();
+    const userDefaults = promoteToUserDefaults(snapshotSource);
     await mutate({ type: 'settings', settings: { userDefaults } });
     toast('Текущие настройки и оформление сохранены как «Мои по умолчанию».');
   });
@@ -2339,7 +2341,7 @@ document.addEventListener?.('keydown', e => {
     return;
   }
   if (((e.code === 'Slash' && !e.shiftKey) || e.key === '/') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    const search = document.querySelector('[name=filter], [name=catalogBrowse], [name=estimatorSearch]');
+    const search = document.querySelector('[name=filter], [name=catalogBrowse], [name=estimatorSearch], [name=priceSearch]');
     if (search) { e.preventDefault(); search.focus?.(); search.select?.(); }
     return;
   }

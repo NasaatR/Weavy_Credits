@@ -9,6 +9,7 @@ const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/'){res.writeHead(302,{Location:'/extension/panel.html'+url.search}).end();return;}
+  if(url.pathname==='/favicon.ico'){res.writeHead(204).end();return;}
   const name=url.pathname;
   const file=path.resolve(root,'.'+decodeURIComponent(name));
   if(!file.startsWith(root)||(!name.startsWith('/extension/')&&name!=='/scripts/preview-fixture.js')){res.writeHead(404).end();return;}
