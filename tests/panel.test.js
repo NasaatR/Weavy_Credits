@@ -277,3 +277,21 @@ test('Wave 3: layout-independent KeyboardEvent.code shortcuts work on Russian la
  await tick();
  assert.equal(state.settings.title,'WEAVY PRO');
 });
+
+test('Wave 3.2: negative currency inputs mark aria-invalid without overwriting valid settings',async()=>{
+ await click('Настройки');
+ const prevUsd=state.settings.usdPer10k;
+ const usdInput=document.querySelector('[name=usdPer10k]');
+ usdInput.value='-10';
+ usdInput.dispatchEvent(new window.Event('input',{bubbles:true}));
+ assert.equal(usdInput.getAttribute('aria-invalid'),'true');
+ usdInput.dispatchEvent(new window.Event('change',{bubbles:true}));
+ await tick();
+ assert.equal(state.settings.usdPer10k,prevUsd);
+ usdInput.value='95';
+ usdInput.dispatchEvent(new window.Event('input',{bubbles:true}));
+ assert.equal(usdInput.hasAttribute('aria-invalid'),false);
+ usdInput.dispatchEvent(new window.Event('change',{bubbles:true}));
+ await tick();
+ assert.equal(state.settings.usdPer10k,95);
+});

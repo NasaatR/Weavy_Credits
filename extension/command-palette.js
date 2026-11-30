@@ -87,8 +87,12 @@ export function openCommandPalette({
     if (closed) return;
     closed = true;
     dialog.close();
-    if (restore && returnTarget && typeof returnTarget.focus === 'function' && returnTarget.isConnected) {
-      returnTarget.focus({ preventScroll: true });
+    if (restore) {
+      if (returnTarget && typeof returnTarget.focus === 'function' && returnTarget.isConnected) {
+        returnTarget.focus({ preventScroll: true });
+      } else if (!document.querySelector('dialog[open]') && (!document.activeElement || document.activeElement === document.body)) {
+        (document.querySelector('#commandPaletteBtn') || document.querySelector('.topnav button.active'))?.focus?.({ preventScroll: true });
+      }
     }
   };
 
@@ -113,6 +117,13 @@ export function openCommandPalette({
     if (!cmd) return;
     closePalette(false);
     await cmd.run?.();
+    if (!document.querySelector('dialog[open]') && (!document.activeElement || document.activeElement === document.body)) {
+      if (returnTarget && typeof returnTarget.focus === 'function' && returnTarget.isConnected) {
+        returnTarget.focus({ preventScroll: true });
+      } else {
+        (document.querySelector('#commandPaletteBtn') || document.querySelector('.topnav button.active'))?.focus?.({ preventScroll: true });
+      }
+    }
   };
 
   const draw = () => {

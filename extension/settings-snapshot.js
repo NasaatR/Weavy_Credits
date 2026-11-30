@@ -551,6 +551,7 @@ export function openSettingsSnapshotDialog({
     fileInput.accept = '.json,application/json';
     fileInput.onchange = async () => {
       const f = fileInput.files?.[0];
+      fileInput.onchange = null;
       if (!f) return;
       area.value = await f.text();
       validate();
@@ -611,7 +612,11 @@ export function openSettingsSnapshotDialog({
   closeX.onclick = () => dialog.close();
   dialog.addEventListener('close', () => {
     dialog.remove();
-    triggerBtn?.focus?.({ preventScroll: true });
+    if (triggerBtn && triggerBtn.isConnected) {
+      triggerBtn.focus?.({ preventScroll: true });
+    } else if (!document.querySelector('dialog[open]') && (!document.activeElement || document.activeElement === document.body)) {
+      (document.querySelector('.topnav button.active') || document.querySelector('#main'))?.focus?.({ preventScroll: true });
+    }
   }, { once: true });
 
   area.addEventListener('input', validate);

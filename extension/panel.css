@@ -985,11 +985,11 @@ label.field > span {
 .switch-copy { display: flex; flex-direction: column; min-width: 0; }
 .switch-label { font-size: var(--control); font-weight: 500; line-height: 1.35; }
 .switch-hint { font-size: calc(var(--font) * .75); color: var(--muted); line-height: 1.3; }
-.switch-input {
+input[type=checkbox].switch-input {
   position: absolute;
   opacity: 0;
-  width: 38px;
-  height: 22px;
+  width: 40px;
+  height: 24px;
   right: 10px;
   margin: 0;
   cursor: pointer;
@@ -997,8 +997,8 @@ label.field > span {
 .switch-track {
   position: relative;
   flex-shrink: 0;
-  width: 38px;
-  height: 22px;
+  width: 40px;
+  height: 24px;
   border-radius: 999px;
   border: 1px solid var(--border-interactive);
   background: color-mix(in srgb, var(--text) 10%, var(--surface));
@@ -1008,8 +1008,8 @@ label.field > span {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: var(--muted);
   transition: transform var(--dur-fast) var(--ease-snappy), background-color var(--dur-fast) var(--ease-out);
@@ -1650,6 +1650,7 @@ hr { margin: 16px 0; border: 0; border-top: 1px solid var(--border); }
   .switch-row,
   .switch-track,
   .num-unit-wrap,
+  .cmd-kbd,
   .segmented-group,
   .radio-cards .radio-pill {
     border: 1px solid CanvasText !important;

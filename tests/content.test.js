@@ -40,3 +40,20 @@ test('pagehide cleans up polling interval and badges cleanly',async()=>{
  const ev=new h.window.Event('pagehide');ev.persisted=false;h.window.dispatchEvent(ev);
  assert.deepEqual(h.clearedIntervals,[1]);
 });
+
+test('polling skips work while tab is hidden and removes document listeners on non-persisted pagehide',async()=>{
+ const h=setup();await settle();
+ const origRemovedDoc=h.document.removeEventListener.bind(h.document);
+ const removedTypes=[];
+ h.document.removeEventListener=(t,fn,opts)=>{removedTypes.push(t);return origRemovedDoc(t,fn,opts);};
+ Object.defineProperty(h.document,'hidden',{value:true,configurable:true});
+ h.location.pathname='/hidden-nav';h.location.href='https://app.weavy.ai/hidden-nav';
+ const before=h.messages.filter(m=>m.type==='route').length;
+ h.intervals[0]();await settle();
+ assert.equal(h.messages.filter(m=>m.type==='route').length,before);
+ Object.defineProperty(h.document,'hidden',{value:false,configurable:true});
+ h.document.dispatchEvent(new h.window.Event('visibilitychange'));await settle();
+ assert.equal(h.messages.filter(m=>m.type==='route').length,before+1);
+ const ev=new h.window.Event('pagehide');ev.persisted=false;h.window.dispatchEvent(ev);
+ for(const t of ['input','change','pointerdown','visibilitychange'])assert.ok(removedTypes.includes(t),'removed '+t);
+});

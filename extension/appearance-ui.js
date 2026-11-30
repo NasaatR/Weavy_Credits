@@ -158,6 +158,7 @@ export function appearanceSections(
 
   const persist = async () => {
     clearTimeout(timer);
+    timer = null;
     if (busy) {
       pending = true;
       return;
@@ -192,6 +193,7 @@ export function appearanceSections(
     paint();
     if (APPEARANCE.equal(value, savedValue) && !busy) {
       clearTimeout(timer);
+      timer = null;
       dirty = false;
       status.dataset.state = 'ok';
       status.textContent = '✓ Сохранено';
@@ -214,6 +216,7 @@ export function appearanceSections(
 
   const commitImmediate = nextValues => {
     clearTimeout(timer);
+    timer = null;
     saveSeq++;
     value = APPEARANCE.snapshot(nextValues);
     dirty = true;

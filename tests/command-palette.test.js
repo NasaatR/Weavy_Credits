@@ -77,3 +77,32 @@ test('openCommandPalette supports Arrow/Home/End navigation, Enter execution, an
   assert.deepEqual(ran, ['b']);
   assert.equal(d2.open, false);
 });
+
+test('openCommandPalette restores focus cleanly if trigger element detaches during execution', async () => {
+  const host = document.createElement('div');
+  const tempOpener = document.createElement('button');
+  tempOpener.id = 'temp-opener';
+  host.append(tempOpener);
+  const fallbackBtn = document.createElement('button');
+  fallbackBtn.id = 'commandPaletteBtn';
+  let fallbackFocused = false;
+  fallbackBtn.focus = () => { fallbackFocused = true; };
+  document.body.append(fallbackBtn, host);
+
+  const d = openCommandPalette({
+    commands: [{
+      id: 'rerender',
+      group: 'G',
+      title: 'Обновить',
+      run: () => { host.remove(); }
+    }],
+    triggerEl: tempOpener
+  });
+  const inp = d.querySelector('.cmd-input');
+  const enterEv = new window.Event('keydown', { bubbles: true });
+  enterEv.key = 'Enter';
+  enterEv.preventDefault = () => {};
+  inp.dispatchEvent(enterEv);
+  await Promise.resolve();
+  assert.equal(fallbackFocused, true);
+});

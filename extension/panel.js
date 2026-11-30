@@ -181,8 +181,11 @@ async function rpc(m) {
 }
 function bindDialogReturnFocus(d, opener) {
   d.addEventListener('close', () => {
-    if (opener && opener.isConnected && !document.querySelector('dialog[open]')) {
+    if (document.querySelector('dialog[open]')) return;
+    if (opener && opener.isConnected) {
       opener.focus?.({ preventScroll: true });
+    } else if (!document.activeElement || document.activeElement === document.body) {
+      (document.querySelector('.topnav button.active') || main)?.focus?.({ preventScroll: true });
     }
   }, { once: true });
 }
@@ -213,14 +216,16 @@ function download(name, body, type = 'application/json') {
 async function chooseJSON() {
   return new Promise((resolve, reject) => {
     const i = el('input', { type: 'file', accept: '.json,application/json' });
-    i.oncancel = () => resolve(null);
+    const cleanup = () => { i.onchange = i.oncancel = null; };
+    i.oncancel = () => { cleanup(); resolve(null); };
     i.onchange = async () => {
       try {
         const f = i.files[0];
+        cleanup();
         if (!f) return resolve(null);
         if (f.size > 40 * 1024 * 1024) throw Error('Файл больше 40 МБ');
         resolve(JSON.parse(await f.text()));
-      } catch (e) { reject(e); }
+      } catch (e) { cleanup(); reject(e); }
     };
     i.click();
   });
@@ -1750,8 +1755,13 @@ function moneyControls(s, { onChange } = {}) {
     })),
     onChange: val => {
       const p = CREDIT_PLANS.find(x => x.id === val);
-      if (p?.usdPer10k != null) usd.value = String(p.usdPer10k);
+      if (p?.usdPer10k != null) {
+        usd.value = String(p.usdPer10k);
+        usd.removeAttribute('aria-invalid');
+      }
       packageCredits.value = val === 'starter' ? '1000' : '1200';
+      packagePrice.removeAttribute('aria-invalid');
+      packageCredits.removeAttribute('aria-invalid');
       info();
       onChange?.({
         creditPlan: val,
@@ -1782,9 +1792,15 @@ function moneyControls(s, { onChange } = {}) {
   const packageCredits = input('packageCredits', s.creditPlan === 'starter' ? 1000 : 1200, 'number', { min: 1, step: 1 });
   const noteBox = el('p', { class: 'small muted' }), preview = el('div', { class: 'money-result', 'aria-live': 'polite' });
 
+  const parseNumField = elInput => {
+    const raw = elInput.value.trim().replace(',', '.');
+    return raw === '' ? null : Number(raw);
+  };
+  const validNonNeg = n => (n !== null && Number.isFinite(n) && n >= 0 ? n : null);
+
   const info = () => {
     const planVal = planCtrl.getValue(), fxVal = fxCtrl.getValue();
-    const draft = { ...s, creditPlan: planVal, fxMode: fxVal, usdPer10k: usd.value === '' ? null : Number(usd.value), rubPerUsd: rub.value === '' ? null : Number(rub.value) };
+    const draft = { ...s, creditPlan: planVal, fxMode: fxVal, usdPer10k: validNonNeg(parseNumField(usd)), rubPerUsd: validNonNeg(parseNumField(rub)) };
     const effective = effectiveMoneySettings(draft, workspaceIds(), state.native?.accountPrices || {});
     const detected = moneyPlan(draft, workspaceIds(), state.native?.accountPrices || {});
     const price = effective.usdPer10k;
@@ -1800,30 +1816,62 @@ function moneyControls(s, { onChange } = {}) {
     );
   };
 
-  usd.oninput = () => { planCtrl.setValue('custom'); info(); };
-  usd.onchange = () => {
-    const n = usd.value === '' ? null : Number(usd.value);
-    if (n === null || Number.isFinite(n)) onChange?.({ creditPlan: 'custom', usdPer10k: n });
+  usd.oninput = () => {
+    const n = parseNumField(usd);
+    if (n !== null && (!Number.isFinite(n) || n < 0)) usd.setAttribute('aria-invalid', 'true');
+    else usd.removeAttribute('aria-invalid');
+    planCtrl.setValue('custom');
+    info();
   };
-  rub.oninput = () => { fxCtrl.setValue('manual'); info(); };
+  usd.onchange = () => {
+    const n = parseNumField(usd);
+    if (n !== null && (!Number.isFinite(n) || n < 0)) {
+      usd.setAttribute('aria-invalid', 'true');
+      toast('Цена 10 000 кредитов должна быть неотрицательным числом.', 'error');
+      return;
+    }
+    usd.removeAttribute('aria-invalid');
+    onChange?.({ creditPlan: 'custom', usdPer10k: n });
+  };
+  rub.oninput = () => {
+    const n = parseNumField(rub);
+    if (n !== null && (!Number.isFinite(n) || n < 0)) rub.setAttribute('aria-invalid', 'true');
+    else rub.removeAttribute('aria-invalid');
+    fxCtrl.setValue('manual');
+    info();
+  };
   rub.onchange = () => {
-    const n = rub.value === '' ? null : Number(rub.value);
-    if (n === null || Number.isFinite(n)) onChange?.({ fxMode: 'manual', rubPerUsd: n });
+    const n = parseNumField(rub);
+    if (n !== null && (!Number.isFinite(n) || n < 0)) {
+      rub.setAttribute('aria-invalid', 'true');
+      toast('Курс RUB/USD должен быть неотрицательным числом.', 'error');
+      return;
+    }
+    rub.removeAttribute('aria-invalid');
+    onChange?.({ fxMode: 'manual', rubPerUsd: n });
   };
 
   const calculate = () => {
-    if (packagePrice.value !== '' && Number(packageCredits.value) > 0) {
-      const nextUsd = Number(packagePrice.value) / Number(packageCredits.value) * 10000;
+    const pVal = parseNumField(packagePrice), cVal = parseNumField(packageCredits);
+    if (pVal !== null && (!Number.isFinite(pVal) || pVal < 0)) packagePrice.setAttribute('aria-invalid', 'true');
+    else packagePrice.removeAttribute('aria-invalid');
+    if (cVal !== null && (!Number.isFinite(cVal) || cVal <= 0)) packageCredits.setAttribute('aria-invalid', 'true');
+    else packageCredits.removeAttribute('aria-invalid');
+    if (pVal !== null && cVal !== null && Number.isFinite(pVal) && pVal >= 0 && Number.isFinite(cVal) && cVal > 0) {
+      const nextUsd = pVal / cVal * 10000;
       usd.value = String(nextUsd);
+      usd.removeAttribute('aria-invalid');
       planCtrl.setValue('custom');
       info();
+      return true;
     }
+    return false;
   };
   packagePrice.oninput = packageCredits.oninput = calculate;
   packagePrice.onchange = packageCredits.onchange = () => {
-    calculate();
-    const n = Number(usd.value);
-    if (Number.isFinite(n)) onChange?.({ creditPlan: 'custom', usdPer10k: n });
+    if (!calculate()) return;
+    const n = parseNumField(usd);
+    if (n !== null && Number.isFinite(n) && n >= 0) onChange?.({ creditPlan: 'custom', usdPer10k: n });
   };
 
   info();
@@ -2037,7 +2085,7 @@ function buildPaletteCommands() {
       title: middleTruncate(f.name || f.fileId, 38),
       subtitle: (selected.has(fk) ? 'Выбран · ' : '') + f.workspaceId,
       keywords: 'file проект файл ' + (f.name || f.fileId),
-      run: () => { selected = new Set([fk]); view = 'report'; render(); }
+      run: () => { selected = new Set([fk]); view = 'report'; render(); focusNav('report'); }
     });
   }
 
@@ -2054,6 +2102,9 @@ function buildPaletteCommands() {
         estimatorOpen = true;
         view = 'catalog';
         render();
+        const est = document.querySelector('.estimator-card');
+        est?.scrollIntoView?.({ block: 'nearest' });
+        (est?.querySelector('[name=estimatorSearch]') || est?.querySelector('summary'))?.focus?.();
       }
     });
   }
@@ -2161,10 +2212,21 @@ function showBootError(e) {
   main.replaceChildren(el('div', { class: 'notice is-error', role: 'alert' }, el('p', {}, 'Не удалось открыть данные: ' + e.message), actions(btn('Повторить', () => { main.setAttribute('aria-busy', 'true'); main.replaceChildren(el('div', { class: 'loading-state', role: 'status' }, 'Загрузка данных…')); return start().catch(showBootError); }, 'primary'))));
 }
 
-window.addEventListener?.('pagehide', flushPendingSettings);
-
+let topbarObserver = null;
 const topbar = document.querySelector('.topbar');
 if (topbar && typeof ResizeObserver !== 'undefined') {
-  new ResizeObserver(updateStickyMetrics).observe(topbar);
+  topbarObserver = new ResizeObserver(updateStickyMetrics);
+  topbarObserver.observe(topbar);
 }
+window.addEventListener?.('pagehide', e => {
+  flushPendingSettings();
+  if (!e?.persisted) {
+    clearTimeout(refreshTimer);
+    clearTimeout(toast.timer);
+    stickyControlsObserver?.disconnect?.();
+    stickyControlsObserver = null;
+    topbarObserver?.disconnect?.();
+    topbarObserver = null;
+  }
+});
 start().catch(showBootError);
