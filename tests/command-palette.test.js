@@ -106,3 +106,27 @@ test('openCommandPalette restores focus cleanly if trigger element detaches duri
   await Promise.resolve();
   assert.equal(fallbackFocused, true);
 });
+
+test('openCommandPalette still restores focus when a command rejects asynchronously', async () => {
+  const opener = document.getElementById('opener');
+  let restored = false;
+  opener.focus = () => { restored = true; };
+
+  const d = openCommandPalette({
+    commands: [{
+      id: 'fail-fx',
+      group: 'Действия',
+      title: 'Обновить курс',
+      run: async () => { throw new Error('ЦБ недоступен'); }
+    }],
+    triggerEl: opener
+  });
+  const inp = d.querySelector('.cmd-input');
+  const enterEv = new window.Event('keydown', { bubbles: true });
+  enterEv.key = 'Enter';
+  enterEv.preventDefault = () => {};
+  inp.dispatchEvent(enterEv);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(d.open, false);
+  assert.equal(restored, true);
+});

@@ -20,11 +20,13 @@ async function route(m,sender){
  const allowed=['hello','capture','open','route','findResult'];if(page&&!allowed.includes(m.type))throw Error('Сообщение страницы не разрешено');
  if(m.type==='hello'){const s=await read();return {settings:s.settings,profiles:s.profiles,runs:Object.values(s.runs),files:s.files,rates:s.rates,mappings:s.mappings,modelAssignments:s.modelAssignments,budgets:s.budgets||{},accountPrices:s.native?.accountPrices||{}};}
  if(m.type==='route'){
+  if(!Number.isInteger(sender.tab?.id))throw Error('Требуется вкладка Weavy');
   const url=safeUrl(m.url);if(!url)throw Error('Некорректная страница');const s=await read(),matches=Object.entries(s.files).filter(([k,f])=>f.url===url);
   const c={url,title:text(m.title),fileKey:matches.length===1?matches[0][0]:null,seenAt:new Date().toISOString()};await chrome.storage.session.set({['tab:'+sender.tab.id]:c});
   await chrome.sidePanel.setOptions({tabId:sender.tab.id,path:'panel.html?tab='+sender.tab.id,enabled:true});chrome.runtime.sendMessage({type:'context',tabId:sender.tab.id,context:c}).catch(()=>{});return c;
  }
  if(m.type==='capture'){
+  if(!Number.isInteger(sender.tab?.id))throw Error('Требуется вкладка Weavy');
   if(!limit(sender.tab.id)||JSON.stringify(m).length>700000)throw Error('Слишком большой поток данных');
   const s=await read();let count=0;
   if(m.native){const result=ingestNative(s,m.native,m.pageUrl);count=result.count;}
@@ -61,7 +63,7 @@ async function route(m,sender){
  else if(m.type==='restore'){const incoming=validateBackup(m.backup);addRuns(s,Object.values(incoming.runs));s.files={...s.files,...incoming.files};undoPoint(s);s.modelAssignments=m.replaceSettings?incoming.modelAssignments:{...s.modelAssignments,...incoming.modelAssignments};if(m.replaceSettings){s.settings=incoming.settings;s.rates=incoming.rates;s.mappings=incoming.mappings;s.profiles=incoming.profiles;}s.sets=[...s.sets,...incoming.sets.filter(x=>!s.sets.some(y=>y.id===x.id))];s.budgets={...s.budgets,...incoming.budgets};if(m.backup.native){const n=m.backup.native;ingestNative(s,{files:[],nodes:Object.values(n.nodes||{}),runs:Object.values(n.pending||{}),saved:Object.values(n.saved||{}),prices:Object.values(n.prices||{}),menuPrices:Object.values(n.menuPrices||{}),batches:Object.values(n.batches||{}),modelShapes:n.modelShapes||[],accountPrices:Object.values(n.accountPrices||{})});}}
  else if(m.type==='undo'||m.type==='redo'){const from=m.type==='undo'?s.undo:s.redo,to=m.type==='undo'?s.redo:s.undo;if(from.length){to.push(undoSnapshot(s));if(to.length>20)to.splice(0,to.length-20);Object.assign(s,from.pop());}}
  else if(m.type==='set'){if(!Array.isArray(m.files))throw Error('Ожидается список файлов');s.sets.push({id:crypto.randomUUID(),name:text(m.name,60)||'Набор',files:m.files.filter(k=>typeof k==='string'&&s.files[k])});}
- else if(m.type==='budget'){if(!Array.isArray(m.files))throw Error('Ожидается список файлов');const k=key(...[...m.files].filter(x=>typeof x==='string').sort());if(number(m.amount)===null)delete s.budgets[k];else s.budgets[k]=m.amount;}
+ else if(m.type==='budget'){if(!Array.isArray(m.files))throw Error('Ожидается список файлов');const k=key(...[...m.files].filter(x=>typeof x==='string').sort());const amount=number(m.amount);if(amount===null)delete s.budgets[k];else s.budgets[k]=Object.is(amount,-0)?0:amount;}
  else if(m.type==='bind'){
   const c=await context(m.tabId);if(!c||!s.files[m.fileKey])throw Error('Откройте файл Weavy в исходной вкладке');s.files[m.fileKey].url=c.url;await chrome.storage.session.set({['tab:'+m.tabId]:{...c,fileKey:m.fileKey}});
  }
@@ -80,13 +82,21 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
   p.then(async()=>{const view=m.view==='settings'?'settings':'report';await chrome.storage.session.set({['view:'+sender.tab.id]:view});chrome.runtime.sendMessage({type:'view',tabId:sender.tab.id,view}).catch(()=>{});reply({ok:true});}).catch(e=>reply({error:e.message}));return true;
  }
  if(m.type==='pending'&&fromWeavy(sender)){chrome.storage.session.get('pending:'+sender.tab.id).then(async d=>{await chrome.storage.session.remove('pending:'+sender.tab.id);reply(d['pending:'+sender.tab.id]||null);}).catch(e=>reply({error:e.message||'Ошибка сессии'}));return true;}
- if(m.type==='position'&&fromWeavy(sender)){queue=queue.then(async()=>{const s=await read();s.settings=cleanSettings({...s.settings,position:m.position});await write(s);reply({ok:true});}).catch(e=>reply({error:e.message}));return true;}
+ if(m.type==='position'&&fromWeavy(sender)){queue=queue.then(async()=>{const s=await read();s.settings=cleanSettings({...s.settings,position:m.position});await write(s);reply({ok:true});}).catch(e=>reply({error:e?.message||'Ошибка хранилища'}));return true;}
+ if(m.type==='refreshFx'&&trusted(sender)){
+  // Run external network fetch outside the storage queue so slow CBR responses never stall panel/capture traffic.
+  fetchCbrUsd().then(quote=>{
+   const writeQuote=queue.then(async()=>{const s=await read();s.settings={...s.settings,rubPerUsd:quote.rate,fxMode:'auto',fxDate:quote.date,fxSource:quote.source};await write(s);return {ok:true};});
+   queue=writeQuote.catch(()=>{});
+   return writeQuote;
+  }).then(reply).catch(e=>reply({error:e?.message||'Ошибка обновления курса ЦБ'}));return true;
+ }
  if(['get','hello'].includes(m.type)&&chrome.runtime.getManifest)maybeRefreshFx();
  queue=queue.then(()=>route(m,sender)).then(reply).catch(e=>reply({error:e.message||'Ошибка хранилища'}));return true;
 });
 chrome.runtime.onInstalled.addListener(()=>chrome.sidePanel?.setPanelBehavior?.({openPanelOnActionClick:true})?.catch?.(()=>{}));
 chrome.runtime.onStartup?.addListener?.(()=>chrome.sidePanel?.setPanelBehavior?.({openPanelOnActionClick:true})?.catch?.(()=>{}));
-chrome.tabs.onRemoved.addListener(id=>{buckets.delete(id);chrome.storage.session.remove(['tab:'+id,'pending:'+id,'view:'+id]);});
+chrome.tabs.onRemoved.addListener(id=>{buckets.delete(id);chrome.storage.session.remove(['tab:'+id,'pending:'+id,'view:'+id])?.catch?.(()=>{});});
 
 let fxPending=false,fxLastAttempt=0;
 async function maybeRefreshFx(){

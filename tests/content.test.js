@@ -57,3 +57,20 @@ test('polling skips work while tab is hidden and removes document listeners on n
  const ev=new h.window.Event('pagehide');ev.persisted=false;h.window.dispatchEvent(ev);
  for(const t of ['input','change','pointerdown','visibilitychange'])assert.ok(removedTypes.includes(t),'removed '+t);
 });
+
+test('extension context invalidation stops polling interval cleanly',async()=>{
+ const {window,document}=parseHTML('<html><body></body></html>');
+ const intervals=[],cleared=[];
+ let call=0;
+ const runtime={sendMessage:async m=>{call++;if(call>3)throw new Error('Extension context invalidated.');if(m.type==='hello')return {settings:{...DEFAULTS},profiles:[],runs:[],rates:[],mappings:{},files:{}};return null;},onMessage:{addListener:()=>{}}};
+ window.postMessage=()=>{};
+ const location={origin:'https://app.weavy.ai',pathname:'/a',href:'https://app.weavy.ai/a'};
+ const ctx=vm.createContext({window,document,location,chrome:{runtime},console,URL,CSS:{escape:s=>s},innerWidth:800,innerHeight:600,Intl,setTimeout:f=>1,clearTimeout:()=>{},setInterval:f=>{intervals.push(f);return intervals.length;},clearInterval:id=>cleared.push(id),requestAnimationFrame:()=>1,cancelAnimationFrame:()=>{}});
+ vm.runInContext(source,ctx);
+ await settle();
+ assert.equal(intervals.length,1);
+ location.pathname='/b';location.href='https://app.weavy.ai/b';
+ intervals[0]();
+ await settle();
+ assert.deepEqual(cleared,[1]);
+});

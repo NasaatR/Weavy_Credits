@@ -116,12 +116,17 @@ export function openCommandPalette({
   const execute = async cmd => {
     if (!cmd) return;
     closePalette(false);
-    await cmd.run?.();
-    if (!document.querySelector('dialog[open]') && (!document.activeElement || document.activeElement === document.body)) {
-      if (returnTarget && typeof returnTarget.focus === 'function' && returnTarget.isConnected) {
-        returnTarget.focus({ preventScroll: true });
-      } else {
-        (document.querySelector('#commandPaletteBtn') || document.querySelector('.topnav button.active'))?.focus?.({ preventScroll: true });
+    try {
+      await cmd.run?.();
+    } catch {
+      // Command handlers surface user errors via toast; avoid unhandled rejection in palette.
+    } finally {
+      if (!document.querySelector('dialog[open]') && (!document.activeElement || document.activeElement === document.body)) {
+        if (returnTarget && typeof returnTarget.focus === 'function' && returnTarget.isConnected) {
+          returnTarget.focus({ preventScroll: true });
+        } else {
+          (document.querySelector('#commandPaletteBtn') || document.querySelector('.topnav button.active'))?.focus?.({ preventScroll: true });
+        }
       }
     }
   };

@@ -2294,7 +2294,7 @@ function buildPaletteCommands() {
     { id: 'act-copy-summary', group: 'Действия', title: 'Копировать сводку отчёта', subtitle: 'Текст с кредитами, USD и RUB', keywords: 'copy summary сводка', run: () => copySummary() },
     { id: 'act-audit', group: 'Действия', title: 'Скачать проверку расчёта (JSON)', subtitle: 'Полный аудит без приватных промптов', keywords: 'audit аудит проверка', run: () => exportPricingAudit() },
     { id: 'act-import-snap', group: 'Действия', title: 'Вставить / импорт снимка настроек', subtitle: 'JSON diff и сохранение по умолчанию', keywords: 'snapshot import paste снимок импорт', run: () => { view = 'settings'; render(); [...document.querySelectorAll('button')].find(b => b.textContent === 'Вставить / импорт')?.click(); } },
-    { id: 'act-fx', group: 'Действия', title: 'Обновить курс ЦБ (USD/RUB)', keywords: 'fx cbr курс цб', run: () => rpc({ type: 'refreshFx' }).then(() => load()).then(() => toast('Курс ЦБ обновлён.')) }
+    { id: 'act-fx', group: 'Действия', title: 'Обновить курс ЦБ (USD/RUB)', keywords: 'fx cbr курс цб', run: () => rpc({ type: 'refreshFx' }).then(() => load()).then(() => toast('Курс ЦБ обновлён.')).catch(e => toast(e.message, 'error')) }
   );
 
   return cmds;
