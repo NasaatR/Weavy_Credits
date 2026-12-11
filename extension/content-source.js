@@ -6,7 +6,7 @@ import {createCaptureGate} from './capture-gate.js';
 import DOCK_CSS from './appearance.css';
 (()=>{
  let state=null,ctx=null,lastUrl='',host,root,dock,loading=false,refreshQueued=false,timer,dragging,findTimer,clearFind=null,deferredRender=false,localPosition=null,positionAcknowledged=false,routeSequence=0,view,resizeFrame=null,pollTimer=null,pendingTimer=null,invalidatedSincePoll=false;const badges=new Map(),invalidatedLabels=new WeakMap();
- const send=async m=>{try{const r=await chrome.runtime.sendMessage(m);if(r?.error)throw Error(r.error);return r;}catch(e){if(dock)dock.title='Расширение: '+e.message;return null;}};
+ const send=async m=>{try{const r=await chrome.runtime.sendMessage(m);if(r?.error)throw Error(r.error);return r;}catch(e){if(/context invalidated/i.test(e?.message||''))stopPolling();if(dock)dock.title='Расширение: '+e.message;return null;}};
  const capture=createCaptureGate(send);
  let captureChain=Promise.resolve(),inFlight=0;
  const onMessage=e=>{if(e.source!==window||e.origin!==location.origin||e.data?.channel!=='weavy-credits-observation-v1')return;const d=e.data;if(inFlight>2000||JSON.stringify(d).length>700000)return;inFlight++;captureChain=captureChain.then(()=>capture({type:'capture',shape:d.shape,signature:d.signature,transport:d.transport,profileId:d.profileId,runs:d.runs,native:d.native,pageUrl:d.pageUrl,endpoint:d.endpoint})).catch(()=>null).finally(()=>inFlight--);};

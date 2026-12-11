@@ -116,3 +116,28 @@ test('MV3 FX auto-refresh persists throttle timestamp in session storage across 
   assert.equal(fetches,0);
  }finally{globalThis.fetch=oldFetch;chrome.runtime.getManifest=oldManifest;}
 });
+
+test('slow FX refresh runs network fetch outside storage queue without blocking concurrent reads',async()=>{
+ const oldFetch=globalThis.fetch;
+ let releaseFx;
+ try{
+  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const [y,m,d]=today.split('-');
+  globalThis.fetch=()=>new Promise(resolve=>{
+   releaseFx=()=>resolve({ok:true,text:async()=>`<ValCurs Date="${d}.${m}.${y}"><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>85,1250</Value></Valute></ValCurs>`});
+  });
+  const fxPromise=send({type:'refreshFx'});
+  await new Promise(r=>setTimeout(r,15));
+  const concurrentRead=await send({type:'get'});
+  assert.ok(concurrentRead.state,'concurrent get must resolve while CBR fetch is still in flight');
+  releaseFx();
+  const fxResult=await fxPromise;
+  assert.equal(fxResult.ok,true);
+  assert.equal((await send({type:'get'})).state.settings.rubPerUsd,85.125);
+ }finally{globalThis.fetch=oldFetch;}
+});
+
+test('route and capture reject trusted senders without a Weavy tab cleanly',async()=>{
+ assert.match((await send({type:'route',url:'https://app.weavy.ai/open-a',title:'A'},ui)).error,/вкладка/i);
+ assert.match((await send({type:'capture',runs:[]},ui)).error,/вкладка/i);
+});

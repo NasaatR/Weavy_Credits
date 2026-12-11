@@ -1320,7 +1320,7 @@ input[type=checkbox].switch-input {
   background: var(--surface2);
 }
 .cmd-item.is-active {
-  box-shadow: inset 2px 0 var(--accent);
+  box-shadow: inset 0 0 0 1px var(--border-interactive);
 }
 .cmd-item-copy {
   display: flex;
@@ -1487,7 +1487,6 @@ dialog[open]::backdrop {
 /* Model Fixes & Searchable Picker */
 .model-fixes {
   border-color: var(--warn-border);
-  border-left: 3px solid var(--warn);
 }
 .model-fixes > h3 { margin-bottom: 5px; }
 .model-fix { min-width: 0; padding: 12px 0; border-top: 1px solid var(--border); }
@@ -1495,7 +1494,6 @@ dialog[open]::backdrop {
 .model-fix:last-child { padding-bottom: 0; }
 .needs-model {
   border-color: var(--warn-border);
-  border-left: 3px solid var(--warn);
 }
 .model-picker { min-width: 0; margin: 10px 0 5px; }
 .model-picker[aria-busy=true] input[role=combobox] { opacity: .65; }
@@ -1575,7 +1573,7 @@ dialog[open]::backdrop {
 .model-option:active { transform: scale(.99); }
 .model-option[aria-selected=true] {
   background: color-mix(in srgb, var(--accent) 9%, var(--surface2));
-  box-shadow: inset 2px 0 var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, var(--border));
 }
 .model-option-name { display: block; font-size: var(--control); font-weight: 600; }
 .model-option small { display: block; margin-top: 2px; color: var(--muted); font-size: calc(var(--font) * .786); }
