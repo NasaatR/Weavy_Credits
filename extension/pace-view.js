@@ -24,37 +24,104 @@ const element = (tag, cls, label) => {
   return node;
 };
 
-export function paceView(p) {
-  const box=element('div','runway');
-  const metrics=element('div','runway-metrics');
-  for(const [label,n] of [['В день · 7 дн.',p.daily],['За запуск',p.perRun]]) {
-    const cell=element('div','runway-stat');
-    cell.append(element('span','',label),element('strong','',n===null?'—':'≈ '+formatCredits(n)+' кр.'));
-    metrics.append(cell);
-  }
+const svgElement = (tag,attrs) => {
+  const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,String(v));
+  return node;
+};
+
+const dateText = d => d.label ? d.label+'–'+d.end : d.date.slice(8)+'.'+d.date.slice(5,7);
+const dayText = d => dateText(d)+' · '+spendLabel(d);
+
+export function sparkline(days, note, caption) {
   const chart=element('div','week-chart');
-  chart.setAttribute('role','list');
-  chart.setAttribute('aria-label','Расход за семь календарных дней, включая сегодня');
-  const peak=Math.max(0,...p.days.map(d=>d.credits??0));
-  for (const d of p.days) {
-    const item=element('span','day-column');
-    item.setAttribute('role','listitem');
-    const label=d.date.slice(8)+'.'+d.date.slice(5,7)+' · '+spendLabel(d);
-    item.title=label;
-    item.setAttribute('aria-label',label);
-    const fill=element('i','day-fill');
-    fill.style.setProperty('--level', (d.credits>0?Math.max(.09,d.credits/peak):0).toString());
-    item.dataset.state=d.credits>0?'priced':d.credits===0?'zero':d.runs?'unknown':'empty';
-    item.append(fill,element('small','',d.unknown?'?':d.date.slice(8)));
-    chart.append(item);
+  chart.setAttribute('role','group');
+  chart.setAttribute('aria-label',caption);
+  const svg=svgElement('svg',{class:'burn-line',viewBox:'0 0 280 42','aria-hidden':'true',focusable:'false'});
+  chart.append(svg);
+  svg.append(svgElement('path',{class:'burn-base',d:'M20 36 H260'}));
+  const peak=Math.max(0,...days.map(d=>Number.isFinite(d.credits)?d.credits:0));
+  const line=svgElement('path',{class:'burn-path'});
+  svg.append(line);
+  let path='', connected=false;
+  const nodes=[];
+  const fallback=note.textContent;
+  function show(index) {
+    nodes.forEach(({button,dot},i)=>{
+      button.classList.toggle('is-current',i===index);
+      dot?.setAttribute('r',i===index?'4.2':'2.6');
+    });
+    note.textContent=days[index]?dayText(days[index]):fallback;
   }
-  box.append(metrics,chart,element('div','runway-note',paceHint(p)));
+  days.forEach((d,i)=>{
+    const x=20+i*40, priced=Number.isFinite(d.credits);
+    const y=priced && peak?36-30*(d.credits/peak):36;
+    const state=priced?(d.credits===0?'zero':'priced'):d.runs?'unknown':'empty';
+    let dot;
+    if (priced) {
+      path+=(connected?' L':' M')+x+' '+y.toFixed(3);
+      dot=svgElement('circle',{cx:x,cy:y,r:2.6,class:'burn-dot'+(d.hasEstimate?' is-estimate':'')});
+      svg.append(dot);
+    }
+    connected=priced;
+    const button=element('button','day-column');
+    button.type='button';
+    button.dataset.state=state;
+    button.setAttribute('aria-label',dayText(d));
+    const label=d.label||d.date.slice(8);
+    button.append(element('small','',label+(d.unknown?' ?':'')));
+    button.tabIndex=i===days.length-1?0:-1;
+    nodes.push({button,dot});
+    const select=()=>{
+      for (const n of nodes) n.button.tabIndex=n.button===button?0:-1;
+      show(i);
+    };
+    button.addEventListener('focus',select);
+    button.addEventListener('click',select);
+    button.addEventListener('pointerenter',()=>show(i));
+    button.addEventListener('keydown',e=>{
+      if (e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.isComposing) return;
+      const next={ArrowLeft:Math.max(i-1,0),ArrowRight:Math.min(i+1,days.length-1),Home:0,End:days.length-1}[e.code||e.key];
+      if (!Number.isInteger(next)) return;
+      e.preventDefault();
+      nodes[next].button.focus();
+    });
+    chart.append(button);
+  });
+  line.setAttribute('d',path.trim());
+  chart.addEventListener('pointerleave',()=>show(nodes.findIndex(n=>n.button===document.activeElement)));
+  chart.addEventListener('focusout',e=>{ if (!chart.contains(e.relatedTarget)) show(-1); });
+  return chart;
+}
+
+export function paceView(p,trend=null) {
+  const box=element('div','runway');
+  const days=trend?.days||p.days;
+  const caption=trend?'Расход за интервалы по '+trend.minutes+' мин.':'Расход за семь календарных дней, включая сегодня';
+  if (!trend) {
+    const metrics=element('div','runway-metrics');
+    for(const [label,n] of [['В день · 7 дн.',p.daily],['За запуск',p.perRun]]) {
+      const cell=element('div','runway-stat');
+      cell.append(element('span','',label),element('strong','',n===null?'—':'≈ '+formatCredits(n)+' кр.'));
+      metrics.append(cell);
+    }
+    box.append(metrics);
+  } else box.classList.add('session-trend');
+  const note=element('div','runway-note',trend?caption:paceHint(p));
+  box.append(sparkline(days,note,caption),note);
   const explain=element('details','pace-info');
-  explain.append(element('summary','','Как рассчитан темп'),
-    element('p','','Сумма по доступным записям за 7 календарных дней, включая сегодня, делится на 7. За запуск — среднее по записям с ценой. Для диапазонов берём середину. День без записей не подтверждает нулевой расход.'),
-    element('p','','Прогноз использует остаток бюджета за весь период. Нужны два дня с ценой, положительный темп и записи без пропусков цены и даты. История Weavy может быть неполной.'));
-  if(p.change!==null)explain.append(element('p','','Изменение к прошлым 7 дням — '+(p.change>0?'+':'')+formatCredits(p.change)+'%.'));
-  for (const d of p.days) explain.append(element('div','day-detail',d.date.slice(8)+'.'+d.date.slice(5,7)+' · '+spendLabel(d)));
+  if (trend) {
+    explain.append(element('summary','','Как считается сессия'),
+      element('p','','Учитываются новые запуски с датой, впервые замеченные в проекте после подключения вкладки. Если запуск виден в нескольких вкладках, он относится к первой. Импорт и старая история не добавляют расход сессии.'),
+      element('p','','При закрытии вкладки её затраты остаются в сессии до перезапуска браузера или перезагрузки расширения. График разбит на семь интервалов до текущего момента.'));
+  } else {
+    explain.append(element('summary','','Как рассчитан темп'),
+      element('p','','Сумма по доступным записям за 7 календарных дней, включая сегодня, делится на 7. За запуск — среднее по записям с ценой. Для диапазонов берём середину. День без записей не подтверждает нулевой расход.'),
+      element('p','','Прогноз использует остаток бюджета за весь период. Нужны два дня с ценой, положительный темп и записи без пропусков цены и даты. История Weavy может быть неполной.'));
+    if(p.change!==null)explain.append(element('p','','Изменение к прошлым 7 дням — '+(p.change>0?'+':'')+formatCredits(p.change)+'%.'));
+  }
+  explain.append(element('p','','Закрашенная точка — факт, контур — оценка. Пропуск означает отсутствие цены или записей. Стрелки ← → показывают значения.'));
+  for (const d of days) explain.append(element('div','day-detail',dayText(d)));
   box.append(explain);
   return box;
 }

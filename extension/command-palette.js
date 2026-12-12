@@ -196,20 +196,22 @@ export function openCommandPalette({
 
   input.addEventListener('input', draw);
   input.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown') {
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.getModifierState?.('AltGraph')) return;
+    const key=e.code || e.key;
+    if (key === 'ArrowDown') {
       e.preventDefault();
       if (optionEls.length) activate((active + 1) % optionEls.length);
-    } else if (e.key === 'ArrowUp') {
+    } else if (key === 'ArrowUp') {
       e.preventDefault();
       if (optionEls.length) activate((active - 1 + optionEls.length) % optionEls.length);
-    } else if (e.key === 'Home') {
+    } else if (key === 'Home') {
       if (optionEls.length) { e.preventDefault(); activate(0); }
-    } else if (e.key === 'End') {
+    } else if (key === 'End') {
       if (optionEls.length) { e.preventDefault(); activate(optionEls.length - 1); }
-    } else if (e.key === 'Enter') {
+    } else if ((key === 'Enter' || key === 'NumpadEnter') && !e.repeat) {
       e.preventDefault();
       if (active >= 0 && filtered[active]) execute(filtered[active]);
-    } else if (e.key === 'Escape') {
+    } else if (key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       closePalette(true);

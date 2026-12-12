@@ -1,12 +1,34 @@
 import {applyPageAppearance} from './appearance-ui.js';
 import {APPEARANCE} from './appearance.js';
+import {scopeBar,pitchBar,sessionNote,reportKey} from './report-actions.js';
+import {downloadPitch} from './pitch.js';
+import {openQuickSettings} from './quick-settings.js';
 import {VERSION} from './version.js';
 import {safeUrl} from './core.js';
 import {formatCredits as fmt,spendLabel,paceView,paceHint} from './pace-view.js';
 
 const $ = id=>document.getElementById(id);
 const names = {dark:'Тёмная', light:'Светлая', system:'Системная'};
-let tab, chosen, data, seq=0, timer;
+let tab, chosen, data, seq=0, timer, scope='history', switching=false;
+function selectScope(next) {
+  if(scope===next) return;
+  scope=next;
+  $('status').textContent='';
+  $('fallback').hidden=true;
+  refresh(true).then(()=>{
+    document.querySelector('[data-report-action="'+scope+'"]')?.focus({preventScroll:true});
+  }).catch(showError);
+}
+async function exportPitch(format) {
+  const snapshot=data;
+  if(switching || !snapshot?.sum.total) return;
+  try {
+    const pitch=await rpc({type:'pitch',tabId:tab?.id,scope:snapshot.scope,fileKey:snapshot.fk,updatedAt:snapshot.updatedAt});
+    if(switching || scope!==snapshot.scope || data.fk!==snapshot.fk || data.updatedAt!==snapshot.updatedAt) return;
+    downloadPitch(pitch,format);
+    $('status').textContent='Смета '+(format==='md'?'Markdown':'CSV')+' · '+pitch.models.length+' мод.';
+  } catch(e) { showError(e); }
+}
 const preference=matchMedia('(prefers-color-scheme: light)');
 const applyTheme=()=>{
   if (!data) return;
@@ -25,7 +47,12 @@ function draw() {
   const {files,fk,active,settings,sum,total,money,budget,pace}=data;
   applyTheme();
   $('title').textContent=settings.title;
-  $('version').textContent='Локально · '+VERSION;
+  $('version').textContent='v'+VERSION;
+  const action=document.activeElement?.dataset?.reportAction;
+  $('scopes').replaceChildren(...(fk?[scopeBar(scope,data.session,selectScope)]:[]));
+  if(action)document.querySelector('[data-report-action="'+action+'"]')?.focus({preventScroll:true});
+  $('quick-settings').disabled=false;
+  $('pitch').hidden=!fk||!sum.total;
   $('files').replaceChildren(...(active?[]:[new Option(files.length?'Выберите файл…':'Нет загруженных файлов','')]),
     ...files.map(f=>new Option((f.id===active?'Сейчас · ':'')+f.name+' · '+f.workspace,f.id)));
   $('files').value=fk||'';
@@ -37,11 +64,18 @@ function draw() {
   $('empty').hidden=!!fk && !!sum.total;
   $('metrics').hidden=!$('empty').hidden;
   $('empty').textContent=!files.length||fk?'Откройте сохранённую историю проекта в Weavy. Для расчёта не нужно запускать генерацию.':'Выберите файл из сохранённой истории или откройте проект в Weavy.';
+  const history=scope==='history';
+  document.querySelector('.periods').hidden=!history;
+  if(!history && fk && !sum.total)$('empty').textContent=sessionNote(scope,data.session)+'. Пока нет новых запусков с датой. Импорт и старая история не учитываются.';
   if($('metrics').hidden)return;
-  $('basis').textContent=(sum.estimateCount?'Оценка расхода':sum.actualCount?'Списания с учётом возвратов':'Расход неизвестен')+' · вся история файла';
+  $('basis').textContent=(sum.estimateCount?'Оценка расхода':sum.actualCount?'Списания с учётом возвратов':'Расход неизвестен')+' · '+(history?'вся история файла':sessionNote(scope,data.session));
   const unit=document.createElement('small');unit.textContent=' кр.';
   $('amount').replaceChildren((sum.estimateCount?'≈ ':'')+fmt(total),unit);
-  $('currency').textContent=[money.usd!=null&&fmt(money.usd)+' USD',money.rub!=null&&fmt(money.rub)+' RUB'].filter(Boolean).join('   /   ');
+  $('currency').replaceChildren(...['usd','rub'].filter(k=>money[k]!=null).map(k=>{
+    const span=document.createElement('span');
+    span.textContent=fmt(money[k])+' '+k.toUpperCase();
+    return span;
+  }));
   $('coverage').textContent='Факт '+sum.actualCount+' · оценка '+sum.estimateCount+' · без цены '+sum.unknown+' · история частичная';
   $('budget').hidden=budget===null||total===null;
   if(!$('budget').hidden){
@@ -53,22 +87,38 @@ function draw() {
   $('today').textContent=spendLabel(pace.today);
   $('week').textContent=spendLabel(pace.week);
   const expanded=$('pace').querySelector('details')?.open;
-  $('pace').replaceChildren(paceView(pace));
+  const day=document.activeElement?.closest?.('.day-column');
+  const index=day?[...document.querySelectorAll('.day-column')].indexOf(day):-1;
+  $('pace').replaceChildren(paceView(pace,data.trend));
+  if(index>=0)document.querySelectorAll('.day-column')[index]?.focus({preventScroll:true});
   if(expanded)$('pace').querySelector('details').open=true;
 }
-async function refresh(){
+async function refresh(switchFile=false){
   const request=++seq;
-  const result=await rpc({type:'quick',url:safeUrl(tab?.url),tabId:tab?.id,fileKey:chosen});
-  if(request!==seq)return;
-  data=result;
-  draw();
+  if(switchFile) {
+    switching=true;
+    $('metrics').setAttribute('aria-busy','true');
+    for(const id of ['copy','report']) $(id).disabled=true;
+  }
+  try {
+    const result=await rpc({type:'quick',url:safeUrl(tab?.url),tabId:tab?.id,fileKey:chosen,scope});
+    if(request!==seq)return;
+    data=result;
+    draw();
+  } catch(e) {
+    if(request!==seq)return;
+    if(data){scope=data.scope;chosen=data.fk;draw();}
+    throw e;
+  } finally {
+    if(request===seq){switching=false;$('metrics').removeAttribute('aria-busy');}
+  }
 }
-async function settings(patch){
-  await rpc({type:'settings',settings:patch});
+async function settings(patch,expected){
+  await rpc({type:'settings',settings:patch,expected});
   await refresh();
 }
 function full(view){
-  const search=new URLSearchParams({view});
+  const search=new URLSearchParams({view,scope:data?.scope||scope});
   if(tab?.id&&safeUrl(tab.url))search.set('tab',tab.id);
   if(data?.fk)search.set('file',data.fk);
   return chrome.tabs.create({url:chrome.runtime.getURL('panel.html?'+search)});
@@ -78,8 +128,8 @@ $('report').onclick=async()=>{
     if(!tab?.id||!data?.active||data.fk!==data.active||!data.settings.autoFollow)return await full('report');
     // Keep sidePanel.open in the synchronous click stack.
     const opened=chrome.sidePanel.open({tabId:tab.id});
-    const view={type:'view',view:'report',tabId:tab.id};
-    await chrome.storage.session.set({['view:'+tab.id]:'report'});
+    const view={type:'view',view:'report',tabId:tab.id,scope:data.scope};
+    await chrome.storage.session.set({['view:'+tab.id]:'report',['scope:'+tab.id]:data.scope});
     await opened;
     await chrome.runtime.sendMessage(view).catch(()=>{});
   }catch{await full('report').catch(showError);}
@@ -93,19 +143,22 @@ $('dock').onclick=()=>settings({dock:!data.settings.dock}).catch(showError);
 $('files').onchange=()=>{
   chosen=$('files').value||undefined;
   $('status').textContent='';$('fallback').hidden=true;
-  refresh().catch(showError);
+  refresh(true).catch(showError);
 };
 $('copy').onclick=async()=>{
   const {pace,sum}=data;
-  const text=[title(),spendLabel(pace.all),'Сегодня — '+spendLabel(pace.today),'За 7 дней — '+spendLabel(pace.week),
+  const text=scope!=='history'?[sessionNote(scope,data.session),spendLabel(pace.all),'Без цены — '+sum.unknown].join('\n'):[title(),spendLabel(pace.all),'Сегодня — '+spendLabel(pace.today),'За 7 дней — '+spendLabel(pace.week),
     pace.daily===null?'Темп неизвестен':'Темп ≈ '+fmt(pace.daily)+' кр./дн.',paceHint(pace),'Частичная история. Без цены — '+sum.unknown+'.'].join('\n');
   try{await navigator.clipboard.writeText(text);$('status').textContent='Сводка скопирована';$('fallback').hidden=true;}
   catch{$('fallback').hidden=false;$('fallback').value=text;$('fallback').select();$('status').textContent='Нажмите Ctrl+C для копирования';}
 };
+$('pitch').append(pitchBar(exportPitch));
+$('quick-settings').onclick=()=>openQuickSettings({trigger:$('quick-settings'),getSettings:()=>data.settings,save:settings});
 document.addEventListener('keydown',e=>{
+  if(document.querySelector('dialog[open]') || e.getModifierState?.('AltGraph') || e.target?.isContentEditable || reportKey(e)) return;
   if(e.repeat||e.isComposing||e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||
     e.target.closest('input,textarea,select,[contenteditable=true]'))return;
-  const action={KeyC:'copy',KeyR:'report',KeyS:'settings',KeyD:'dock',KeyT:'theme'}[e.code];
+  const action={KeyC:'copy',KeyR:'report',KeyS:'settings',KeyD:'dock',KeyT:'theme',KeyP:'quick-settings'}[e.code];
   if(action){e.preventDefault();$(action).click();}
 });
 const changed=m=>{

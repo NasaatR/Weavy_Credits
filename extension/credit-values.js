@@ -28,7 +28,7 @@ export function stableReceipt(value) {
 
 // Decimal digits, rather than a fixed epsilon, keep very small valid amounts
 // and distinguish real over-refunds from 0.1 + 0.2 floating point noise.
-function decimal(n) {
+export function decimal(n) {
   const [mantissa, exponent = '0'] = String(n).split('e');
   const [whole, fraction = ''] = mantissa.split('.');
   return { digits: BigInt(whole + fraction), scale: fraction.length - Number(exponent) };

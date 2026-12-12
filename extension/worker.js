@@ -1,14 +1,18 @@
+import {beginTab, releaseTab, recordCapture, readSession} from './session-store.js';
+import {scopeOf, inScope, sessionTrend} from './session.js';
+import {buildPitch} from './pitch.js';
+import {effectiveMoneySettings} from './currency.js';
 import {fileSummary} from './summary.js';
 import {availableModels,modelValue} from './model-list.js';
 import {VERSION} from './version.js';
 import {fetchCbrUsd} from './currency.js';
 import {canonicalModelName} from './pricing.js';
 import {ingestNative,nativeDiagnostics,cleanEndpoint} from './native.js';
-import {migrate,pricingAudit,cleanRate,cleanProfile,cleanSettings,addRuns,fileKey,safeUrl,validateBackup,text,id,number,key,cleanShape,modelAssignmentKey,equivalentNameKeys,normalizedModelAssignmentKey} from './core.js';
+import {summarize,migrate,pricingAudit,cleanRate,cleanProfile,cleanSettings,addRuns,fileKey,safeUrl,validateBackup,text,id,number,key,cleanShape,modelAssignmentKey,equivalentNameKeys,normalizedModelAssignmentKey} from './core.js';
 let database,queue=Promise.resolve();
 function db(){return database??=new Promise((resolve,reject)=>{const r=indexedDB.open('weavy-credits',1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('state'))r.result.createObjectStore('state');};r.onsuccess=()=>{const d=r.result;d.onclose=()=>{if(database)database=null;};d.onversionchange=()=>{d.close();database=null;};resolve(d);};r.onerror=()=>{database=null;reject(r.error);};});}
 async function read(){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('state'),r=t.objectStore('state').get('main');r.onsuccess=()=>{try{resolve(migrate(r.result));}catch(e){reject(e);}};r.onerror=()=>reject(r.error);});}
-async function write(s){s.updatedAt=new Date().toISOString();if(JSON.stringify(s).length>40*1024*1024)throw Error('Хранилище достигло защитного лимита 40 МБ. Экспортируйте резервную копию.');const d=await db();await new Promise((resolve,reject)=>{const t=d.transaction('state','readwrite');t.objectStore('state').put(s,'main');t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error||Error('Запись отменена'));});chrome.runtime.sendMessage({type:'changed'}).catch(()=>{});const tabs=await chrome.tabs.query({url:'https://app.weavy.ai/*'}).catch(()=>[]);for(const tab of tabs)chrome.tabs.sendMessage(tab.id,{type:'changed'}).catch(()=>{});}
+async function write(s,afterCommit){s.updatedAt=new Date().toISOString();if(JSON.stringify(s).length>40*1024*1024)throw Error('Хранилище достигло защитного лимита 40 МБ. Экспортируйте резервную копию.');const d=await db();await new Promise((resolve,reject)=>{const t=d.transaction('state','readwrite');t.objectStore('state').put(s,'main');t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error||Error('Запись отменена'));});await afterCommit?.();chrome.runtime.sendMessage({type:'changed'}).catch(()=>{});const tabs=await chrome.tabs.query({url:'https://app.weavy.ai/*'}).catch(()=>[]);for(const tab of tabs)chrome.tabs.sendMessage(tab.id,{type:'changed'}).catch(()=>{});}
 function undoSnapshot(s){return structuredClone({settings:s.settings,rates:s.rates,mappings:s.mappings,modelAssignments:s.modelAssignments,profiles:s.profiles});}
 function undoPoint(s){s.undo.push(undoSnapshot(s));s.undo=s.undo.slice(-20);s.redo=[];}
 async function context(tabId){if(!Number.isInteger(tabId))return null;return (await chrome.storage.session.get('tab:'+tabId))['tab:'+tabId]||null;}
@@ -21,9 +25,22 @@ function trusted(sender){
 function fromWeavy(sender){try{return sender.tab&&sender.id===chrome.runtime.id&&new URL(sender.url).origin==='https://app.weavy.ai';}catch{return false;}}
 const buckets=new Map();
 function limit(tab){const now=Date.now();if(buckets.size>1000)for(const [k,v]of buckets)if(now-v.at>60000)buckets.delete(k);const b=buckets.get(tab)||{at:now,n:0};if(now-b.at>60000){b.at=now;b.n=0;}b.n++;buckets.set(tab,b);return b.n<=3000;}
-async function route(m,sender){
+async function route(m,sender,receivedAt){
  const page=fromWeavy(sender),ui=trusted(sender);if(!page&&!ui)throw Error('Источник сообщения не разрешён');
  const allowed=['hello','capture','open','route','findResult'];if(page&&!allowed.includes(m.type))throw Error('Сообщение страницы не разрешено');
+ if(page && (m.type==='hello' || m.type==='route') && Number.isInteger(sender.tab.id))
+  await beginTab(sender.tab.id,receivedAt);
+ if(m.type==='pitch'){
+  const s=await read(), fk=m.fileKey;
+  if(typeof fk!=='string' || !Object.hasOwn(s.files,fk) || scopeOf(m.scope)!==m.scope)
+   throw Error('Выберите проект и период');
+  if(s.updatedAt!==m.updatedAt)throw Error('Расчёт обновился. Проверьте сумму и повторите экспорт.');
+  const session=await readSession(m.tabId);
+  const runs=Object.values(s.runs).filter(r=>fileKey(r)===fk && inScope(r,session,m.scope));
+  const {rows}=summarize(runs,s.rates,s.mappings,s.modelAssignments);
+  const settings=effectiveMoneySettings(s.settings,[s.files[fk].workspaceId],s.native?.accountPrices);
+  return buildPitch(rows,settings,{scope:m.scope,mappings:s.mappings});
+ }
  if(m.type==='quick'){
   const s=await read(),current=await context(m.tabId);
   const url=safeUrl(m.url);
@@ -31,7 +48,10 @@ async function route(m,sender){
   const active=current?.url===url&&matches.includes(current.fileKey)?current.fileKey:matches.length===1?matches[0]:null;
   const fk=Object.hasOwn(s.files,m.fileKey)?m.fileKey:active;
   const files=Object.entries(s.files).map(([id,f])=>({id,name:f.name,workspace:f.workspaceId}));
-  return {files,active,fk,settings:s.settings,...fileSummary(s,fk)};
+  const view=await readSession(m.tabId), scope=scopeOf(m.scope);
+  const subset=scope==='history'?s:{...s,runs:Object.values(s.runs).filter(r=>inScope(r,view,scope)),budgets:{}};
+  const {owners,...session}=view;
+  return {files,active,fk,settings:s.settings,scope,session,updatedAt:s.updatedAt,...fileSummary(subset,fk,new Date(),scope==='history'?null:rows=>sessionTrend(rows,scope==='tab'?view.tabSince:view.since))};
  }
  if(m.type==='hello'){const s=await read();
  if(m.compact)return {settings:s.settings,profiles:s.profiles.filter(p=>p.enabled)};
@@ -47,7 +67,10 @@ async function route(m,sender){
   if(!limit(sender.tab.id)||JSON.stringify(m).length>700000)throw Error('Слишком большой поток данных');
   if(!m.native&&!m.shape&&!m.runs?.length)return {count:0};
   const s=await read();let count=0;
-  if(m.native){const result=ingestNative(s,m.native,m.pageUrl);count=result.count;}
+  const activity=m.runs?.length || ['runs','saved','nodes','files'].some(k=>m.native?.[k]?.length);
+  const before=page && activity ? new Set(Object.keys(s.runs)) : null;
+  const moves=[];
+  if(m.native){const result=ingestNative(s,m.native,m.pageUrl,(from,to)=>moves.push([from,to]));count=result.count;}
 
   if(Array.isArray(m.runs)&&m.runs.length){const p=s.profiles.find(p=>p.id===m.profileId&&p.enabled);if(!p)throw Error('Неактивный адаптер');if(m.runs.length>1000)throw Error('Слишком много запусков адаптера');
    if(!m.endpoint||m.endpoint.origin!==p.origin||!['fetch','xhr'].includes(m.transport))throw Error('Источник не соответствует адаптеру');
@@ -62,13 +85,16 @@ async function route(m,sender){
   if(m.shape&&typeof m.shape==='object'){
    const signature=/^(fetch|xhr):[a-f0-9]{1,8}$/.test(m.signature)?m.signature:m.signature==='observer-started'?'observer-started':'unrecognized-schema';const old=s.diagnostics.find(x=>x.signature===signature);const d={signature,transport:['fetch','xhr','lifecycle'].includes(m.transport)?m.transport:'unknown',schema:JSON.stringify(cleanShape(m.shape)),endpoint:cleanEndpoint(m.endpoint),seenAt:new Date().toISOString(),count:(old?.count||0)+1,matched:count};s.diagnostics=s.diagnostics.filter(x=>x.signature!==signature);s.diagnostics.push(d);s.diagnostics=s.diagnostics.slice(-40);
   }
-  await write(s);return {count};
+  await write(s,before?()=>recordCapture(s,sender,before,moves,receivedAt):null);return {count};
  }
  
- if(m.type==='get'){const s=await read();const bytes=JSON.stringify(s).length;return {state:s,context:await context(m.tabId),bytes};}
+ if(m.type==='get'){const s=await read();const bytes=JSON.stringify(s).length;return {state:s,context:await context(m.tabId),session:await readSession(m.tabId),bytes};}
  const s=await read();
  if(m.type==='diagnostics'){const analysis=pricingAudit(Object.values(s.runs),s.rates,s.mappings,s.settings,s.modelAssignments),focusModels=analysis.records.filter(r=>r.cost.kind==='unknown'||r.cost.min!==r.cost.max).flatMap(r=>[r.model,r.modelHint,...r.outputs.map(o=>o.model)]);return {version:VERSION,createdAt:new Date().toISOString(),integration:'saved-history-catalog-estimates',schemas:s.diagnostics,native:nativeDiagnostics(s,{focusModels}),analysis};}
- if(m.type==='settings'){undoPoint(s);const changes={...m.settings};if('usdPer10k' in changes&&!('creditPlan' in changes))changes.creditPlan='custom';if('rubPerUsd' in changes&&!('fxMode' in changes))changes.fxMode='manual';s.settings=cleanSettings({...s.settings,...changes});}
+ if(m.type==='settings'){
+  if (m.expected && Object.keys(m.expected).some(k=>JSON.stringify(s.settings[k])!==JSON.stringify(m.expected[k])))
+    throw Error('Настройки изменились в другом окне. Обновите просмотр снимка.');
+  undoPoint(s);const changes={...m.settings};if('usdPer10k' in changes&&!('creditPlan' in changes))changes.creditPlan='custom';if('rubPerUsd' in changes&&!('fxMode' in changes))changes.fxMode='manual';s.settings=cleanSettings({...s.settings,...changes});}
  else if(m.type==='position'){s.settings=cleanSettings({...s.settings,position:m.position});}
  else if(m.type==='rate'){undoPoint(s);const rate=cleanRate(m.rate);s.rates=s.rates.filter(x=>x.id!==rate.id);s.rates.push(rate);}
  else if(m.type==='catalog'){const rates=m.rates.map(cleanRate);if(new Set(rates.map(x=>x.id)).size!==rates.length)throw Error('Дубли ID тарифов');if(rates.some(x=>s.rates.some(t=>t.id===x.id)))throw Error('Есть совпадающие ID. Импорт не перезаписал ваши тарифы.');undoPoint(s);s.rates.push(...rates);}
@@ -106,7 +132,7 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
  if(m.type==='open'&&fromWeavy(sender)){
   // Keep the open call in the original user-gesture turn.
   const p=chrome.sidePanel.open({tabId:sender.tab.id});
-  p.then(async()=>{const view=m.view==='settings'?'settings':'report';await chrome.storage.session.set({['view:'+sender.tab.id]:view});chrome.runtime.sendMessage({type:'view',tabId:sender.tab.id,view}).catch(()=>{});reply({ok:true});}).catch(e=>reply({error:e.message}));return true;
+  p.then(async()=>{const view=m.view==='settings'?'settings':'report';await chrome.storage.session.set({['view:'+sender.tab.id]:view,['scope:'+sender.tab.id]:'history'});chrome.runtime.sendMessage({type:'view',tabId:sender.tab.id,view,scope:'history'}).catch(()=>{});reply({ok:true});}).catch(e=>reply({error:e.message}));return true;
  }
  if(m.type==='pending'&&fromWeavy(sender)){chrome.storage.session.get('pending:'+sender.tab.id).then(async d=>{await chrome.storage.session.remove('pending:'+sender.tab.id);reply(d['pending:'+sender.tab.id]||null);}).catch(e=>reply({error:e.message||'Ошибка сессии'}));return true;}
  if(m.type==='position'&&fromWeavy(sender)){queue=queue.then(async()=>{const s=await read();s.settings=cleanSettings({...s.settings,position:m.position});await write(s);reply({ok:true});}).catch(e=>reply({error:e?.message||'Ошибка хранилища'}));return true;}
@@ -119,11 +145,18 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
   }).then(reply).catch(e=>reply({error:e?.message||'Ошибка обновления курса ЦБ'}));return true;
  }
  if(['get','hello','quick'].includes(m.type)&&chrome.runtime.getManifest&&(trusted(sender)||fromWeavy(sender)))maybeRefreshFx();
- queue=queue.then(()=>route(m,sender)).then(reply).catch(e=>reply({error:e.message||'Ошибка хранилища'}));return true;
+ const receivedAt=Date.now();
+ queue=queue.then(()=>route(m,sender,receivedAt)).then(reply).catch(e=>reply({error:e.message||'Ошибка хранилища'}));return true;
 });
 chrome.runtime.onInstalled.addListener(()=>chrome.sidePanel?.setPanelBehavior?.({openPanelOnActionClick:false})?.catch?.(()=>{}));
 chrome.runtime.onStartup?.addListener?.(()=>chrome.sidePanel?.setPanelBehavior?.({openPanelOnActionClick:false})?.catch?.(()=>{}));
-chrome.tabs.onRemoved.addListener(id=>{buckets.delete(id);chrome.storage.session.remove(['tab:'+id,'pending:'+id,'view:'+id])?.catch?.(()=>{});});
+chrome.tabs.onRemoved.addListener(id=>{
+ buckets.delete(id);
+ queue=queue.then(async()=>{
+  await chrome.storage.session.remove(['tab:'+id,'pending:'+id,'view:'+id,'scope:'+id]).catch(()=>{});
+  if(await releaseTab(id)) chrome.runtime.sendMessage({type:'changed'}).catch(()=>{});
+ }).catch(()=>{});
+});
 
 let fxPending=false,fxLastAttempt=0;
 async function maybeRefreshFx(){

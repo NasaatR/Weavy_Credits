@@ -52,7 +52,7 @@ export function effectiveMoneySettings(settings,workspaceIds=[],accountPrices={}
  if(settings.creditPlan!=='auto')return out;
  const ids=[...new Set(workspaceIds)];
  const rates=ids.map(id=>accountPrices[id]?.creditsPerDollar);
- if(ids.length&&rates.every(v=>Number.isFinite(v)&&v>0)&&new Set(rates).size===1){out.usdPer10k=10000/rates[0];out.creditSource='Цена пополнения из Weavy';}
+ if(ids.length&&rates.every(v=>Number.isFinite(v)&&v>0)&&new Set(rates).size===1){out.usdPer10k=10000/rates[0];out.observedCreditsPerUsd=rates[0];out.creditSource='Цена пополнения из Weavy';}
  else if(ids.length===1&&(accountPrices[ids[0]]?.planId||subscriptionPlan(accountPrices[ids[0]]?.planName)||subscriptionPlan(accountPrices[ids[0]]?.planType))==='free'){out.usdPer10k=null;out.creditSource='Free: у бесплатного плана нет пополнений';}
  else if(ids.length>1&&rates.some(v=>Number.isFinite(v)&&v>0)){out.usdPer10k=null;out.creditSource='Разные или неизвестные цены workspace: выберите один файл или задайте общий тариф';}
  else out.creditSource='Pro / Team по умолчанию; цена вашего плана ещё не получена';

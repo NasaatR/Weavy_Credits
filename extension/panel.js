@@ -61,11 +61,15 @@ import {
   burnRate
 } from './report-analytics.js';
 
+import {SCOPES, scopeOf, inScope, sessionTrend} from './session.js';
+import {scopeBar, pitchBar, tabBreakdown, sessionNote, reportKey} from './report-actions.js';
+import {buildPitch, buildPlanPitch, downloadPitch} from './pitch.js';
 import {paceView, spendLabel} from './pace-view.js';
 const $ = s => document.querySelector(s), main = $('#main'), navButtons = [...document.querySelectorAll('[data-view]')];
 let state, context, tabId = Number(new URLSearchParams(location.search).get('tab')) || null;
 let view = new URLSearchParams(location.search).get('view') || 'report';
 let selected = new Set(), lastActive = null, group = 'nodes', filter = '', onlyUnknown = false;
+let session, reportScope = scopeOf(new URLSearchParams(location.search).get('scope'));
 let periodFilter = 'all', statusFilter = 'all';
 let fileSearch = '', nodeModel = '', unknownIndex = -1, busy = 0, rowsSort = 'unresolved';
 let catalogSearch = '', catalogSort = 'name', catalogFilter = 'all', deferredRefresh = false;
@@ -75,9 +79,9 @@ let filesExpanded = null, loadSequence = 0, assignmentSequence = 0;
 let rowPageKey = '', rowPageLimit = 150, catalogPageKey = '', catalogPageLimit = 150;
 let displayState, displayModels = new WeakMap(), summaryState, summarySelection, summaryValue;
 let pendingFlushes = [], lastTopbarH = -1, lastStickyH = -1, stickyControlsObserver = null;
-const flushPendingSettings = () => {
+const flushPendingSettings = (keep=false) => {
   const list = pendingFlushes;
-  pendingFlushes = [];
+  if(!keep) pendingFlushes = [];
   for (const fn of list) { try { fn?.(); } catch {} }
 };
 const updateStickyMetrics = () => {
@@ -273,6 +277,7 @@ async function load(renderNow = true) {
   if (request !== loadSequence) return;
   state = data.state;
   context = data.context;
+  session = data.session;
   state.bytes = data.bytes;
   displayState = null;
   displayModels = new WeakMap();
@@ -301,11 +306,27 @@ function render() {
     b.classList.toggle('active', b.dataset.view === view);
     b.setAttribute('aria-current', b.dataset.view === view ? 'page' : 'false');
   }
+  const preserve = view === 'report' && main.dataset.viewName === view;
+  const focus = preserve ? document.activeElement : null;
+  const action = focus?.dataset?.reportAction;
+  const editing = focus?.name === 'filter' && main.contains(focus);
+  const expanded = preserve ? [...main.querySelectorAll('.pace-info[open],.session-detail[open]')].map(n=>n.className) : [];
+  main.dataset.viewName = view;
   main.replaceChildren();
   if (view === 'settings') renderSettings();
   else if (view === 'catalog') renderCatalog();
   else if (view === 'data') { renderData(); appendNativeData(); }
   else renderReport();
+  for (const name of expanded) {
+    const node=main.querySelector('.'+name);
+    if(node)node.open=true;
+  }
+  if(action)main.querySelector('[data-report-action="'+action+'"]')?.focus?.({preventScroll:true});
+  if(editing){
+    const search=main.querySelector('[name=filter]');
+    search?.focus?.({preventScroll:true});
+    search?.setSelectionRange?.(focus.selectionStart,focus.selectionEnd);
+  }
   const controls = document.querySelector('.report-controls');
   if (controls && typeof ResizeObserver !== 'undefined') {
     stickyControlsObserver = new ResizeObserver(updateStickyMetrics);
@@ -326,14 +347,30 @@ const summary = () => {
 };
 const periodSummary = () => {
   const allSum = summary();
-  if (periodFilter === 'all') return { sum: allSum, allSum, excludedUndated: 0 };
-  const { runs, excludedUndated } = filterRunsByPeriod(selectedRuns(), periodFilter);
-  return {
-    sum: summarize(runs, state.rates, state.mappings, state.modelAssignments),
-    allSum,
-    excludedUndated
-  };
+  if (reportScope === 'history' && periodFilter === 'all') return {sum:allSum,allSum,excludedUndated:0};
+  const source = selectedRuns().filter(r=>inScope(r,session,reportScope));
+  const {runs,excludedUndated} = filterRunsByPeriod(source,periodFilter);
+  return {sum:summarize(runs,state.rates,state.mappings,state.modelAssignments), allSum, excludedUndated};
 };
+function chooseScope(scope) {
+  if(scope==='tab' && !session?.current) return;
+  if(scope!==reportScope) {
+    reportScope=scope;
+    periodFilter='all';
+    filter=''; statusFilter='all'; onlyUnknown=false; nodeModel='';
+  }
+  view='report';
+  render();
+  main.querySelector('[data-report-action="'+scope+'"]')?.focus?.({preventScroll:true});
+}
+function exportPitch(format) {
+  try {
+    const {sum}=periodSummary();
+    const pitch=buildPitch(sum.rows,moneySettings(),{scope:reportScope,period:periodFilter,mappings:state.mappings});
+    downloadPitch(pitch,format);
+    toast('Смета '+(format==='md'?'Markdown':'CSV')+' · '+pitch.models.length+' мод. · без имён и ID');
+  } catch(e) { toast(e.message,'error'); }
+}
 const moneySettings = () => effectiveMoneySettings(state.settings, workspaceIds(), state.native?.accountPrices || {});
 
 function moneyBlock(value, maxValue = null, ms = moneySettings()) {
@@ -455,16 +492,28 @@ function renderReport() {
   const { sum, allSum, excludedUndated } = periodSummary();
   const total = reportTotal(sum), ms = moneySettings();
   const activePeriodMeta = PERIOD_FILTERS.find(p => p.id === periodFilter) || PERIOD_FILTERS[0];
-  const periodSuffix = periodFilter === 'all' ? 'сохранённая история' : activePeriodMeta.label.toLowerCase();
+  const history = reportScope === 'history';
+  const periodSuffix = history
+    ? periodFilter === 'all' ? 'сохранённая история' : activePeriodMeta.label.toLowerCase()
+    : SCOPES[reportScope].toLowerCase()+(periodFilter!=='all'?' · '+activePeriodMeta.label.toLowerCase():'');
 
   const hero = el(
     'section',
     { class: 'hero' },
+    scopeBar(reportScope,session,chooseScope),
     el('div', { class: 'label' }, sum.estimateCount ? `Оценка расхода · ${periodSuffix}` : sum.actualCount ? `Фактические списания · ${periodSuffix}` : `Расход · ${periodFilter === 'all' ? 'данных недостаточно' : periodSuffix}`),
     el('div', { class: 'total' }, total === null ? '—' : (sum.estimateCount ? '≈ ' : '') + fmt(total), el('small', {}, 'кредитов')),
     moneyBlock(total, null, ms)
   );
-  if (allSum.total > 0) {
+  if (!history) {
+    hero.append(el('div',{class:'session-note'},sessionNote(reportScope,session)));
+    if (sum.total) {
+      hero.append(paceView(null,sessionTrend(sum.rows,reportScope==='tab'?session.tabSince:session.since)));
+      const breakdown=tabBreakdown(sum.rows,session,state.files);
+      if (breakdown) hero.append(breakdown);
+    } else hero.append(el('p',{class:'small muted'},'Откройте проект в Weavy. Здесь появятся новые запуски с датой. Импорт и старая история не учитываются.'));
+  }
+  if (history && allSum.total > 0) {
     const pace = burnRate(allSum.rows, state.budgets[key(...[...selected].sort())]);
     if (pace.datedRuns > 0) {
       const mkPaceBtn = (pid, label, data) => {
@@ -514,15 +563,16 @@ function renderReport() {
       ));
     }
   }
+  if (sum.total) hero.append(pitchBar(exportPitch));
   if (sum.estimateCount) hero.append(el('p', { class: 'small muted' }, 'Средняя оценка по доступным тарифам. Источники и границы расчёта — в подробностях.'));
   if (sum.estimateCount && !sum.actualCount) hero.append(el('p', { class: 'small muted' }, 'Фактические списания и полнота истории не подтверждены.'));
   if (sum.excluded) hero.append(el('p', { class: 'small muted' }, 'Технических запусков вне расходов: ' + sum.excluded + '.'));
   if (excludedUndated) hero.append(el('p', { class: 'small muted' }, `Без даты запуска вне периода: ${excludedUndated}.`));
   if (sum.unknown) hero.append(el('p', { class: 'warn small' }, sum.unknown + ' записей без оценки. Итог может быть выше.'));
-  if (!sum.total) hero.append(el('p', { class: 'muted small' }, periodFilter === 'all' ? 'Нет данных о запусках. Это не означает нулевой расход.' : 'За выбранный период запусков не найдено.'));
+  if (history && !sum.total) hero.append(el('p', { class: 'muted small' }, periodFilter === 'all' ? 'Нет данных о запусках. Это не означает нулевой расход.' : 'За выбранный период запусков не найдено.'));
 
   const budgetKey = key(...[...selected].sort()), budget = state.budgets[budgetKey];
-  if (budget !== undefined) hero.append(renderBudgetMeter(budget, allSum, ms, periodFilter === 'all' ? 'Бюджет' : 'Бюджет (всего)'));
+  if (budget !== undefined) hero.append(renderBudgetMeter(budget, allSum, ms, history && periodFilter === 'all' ? 'Бюджет' : 'Бюджет (всего)'));
 
   hero.append(el('p', { class: 'small muted' }, (ms.creditSource || CREDIT_PLANS.find(p => p.id === state.settings.creditPlan)?.name || 'Своя цена кредита') + ' · курс ' + (state.settings.fxMode === 'auto' ? 'ЦБ на ' + state.settings.fxDate : 'задан вручную')));
   main.append(hero);
@@ -545,7 +595,7 @@ function renderReport() {
     el('div', { class: 'progress' }, el('i', { style: 'width:' + (sum.total ? (sum.actualCount + sum.singleCount) / sum.total * 100 : 0) + '%' })),
     topModelBreakdown(sum, ms),
     dailySpendBreakdown(sum, ms),
-    el('p', { class: 'small muted' }, 'Записей: ' + sum.total + ' · нод: ' + sum.nodes + '. Зелёная шкала не включает диапазоны. История: частичная, полнота не подтверждена. Последнее обновление: ' + date(state.updatedAt)),
+    el('p', { class: 'small muted' }, 'Записей: ' + sum.total + ' · нод: ' + sum.nodes + '. Шкала не включает диапазоны. История: частичная, полнота не подтверждена. Последнее обновление: ' + date(state.updatedAt)),
     el('p', { class: 'small muted' }, '10 000 кр. = ' + fmt(ms.usdPer10k) + ' USD · 1 USD = ' + fmt(state.settings.rubPerUsd, 4) + ' RUB. Округление только при отображении.'),
     el('p', { class: 'small muted' }, 'Деньги — эквивалент по выбранной цене кредита и текущему курсу, не история платежей. Списания учитываются только по операциям debit со стабильным ID; предварительная цена в итог не входит.')
   );
@@ -637,13 +687,14 @@ function renderReport() {
     'details',
     {},
     el('summary', {}, 'Экспорт, снимок и бюджет'),
+    el('p',{class:'small muted'},'Файлы для внутренней работы могут содержать ID и названия. Для клиента используйте «Смета по моделям» под итогом.'),
     actions(
       btn('Скачать проверку расчёта', exportPricingAudit),
       btn('Копировать сводку', copySummary),
-      btn('CSV', () => download('weavy-credits-report.csv', csv(sum.rows), 'text/csv;charset=utf-8')),
+      btn('CSV с ID', () => download('weavy-credits-report.csv', csv(sum.rows), 'text/csv;charset=utf-8')),
       btn('JSON', () => download('weavy-credits-runs.json', { schema: 1, runs: selectedRuns() })),
       btn('Снимок расчёта', () => download('weavy-credits-snapshot.json', {
-        schema: 1, type: 'report-snapshot', createdAt: new Date().toISOString(),
+        schema: 1, type: 'report-snapshot', scope:reportScope, period:periodFilter, createdAt: new Date().toISOString(),
         files: [...selected].map(k => state.files[k]), settings: state.settings,
         effectiveMoney: moneySettings(), catalogVersion: CATALOG_VERSION, rates: state.rates,
         mappings: state.mappings, modelAssignments: state.modelAssignments, summary: sum, coverage: 'partial'
@@ -1290,6 +1341,12 @@ function estimatorSection(allModels, ms) {
       okMessage: '✓ Смета скопирована'
     });
     planList.append(
+      pitchBar(format=>{
+        try {
+          downloadPitch(buildPlanPitch(planItems,ms,state.mappings),format);
+          copyStatus.textContent='Предварительная смета · '+(format==='md'?'Markdown':'CSV');
+        } catch(e) { toast(e.message,'error'); }
+      }),
       el('div', { class: 'preset-save-row' }, tplName, saveTplBtn),
       actions(copyPlanBtn, btn('Очистить смету', () => { planItems = []; persistEstimatorPlan(); paintPlan(); })),
       copyStatus
@@ -1518,7 +1575,7 @@ async function copySummary(e) {
   const { sum: s } = periodSummary(), total = reportTotal(s), names = [...selected].map(k => state.files[k]?.name || k).join(', ');
   const periodLabel = PERIOD_FILTERS.find(p => p.id === periodFilter)?.label || 'Всё время';
   const m = total === null ? { usd: null, rub: null } : money(total, moneySettings());
-  const text = `${state.settings.title}\nФайлы: ${names || 'не выбраны'}${periodFilter !== 'all' ? `\nПериод: ${periodLabel}` : ''}\n${s.estimateCount ? 'Средняя оценка' : 'Подтверждённый расход'}: ${total === null ? 'нет данных' : fmt(total)} кр. (${fmt(m.usd)} USD / ${fmt(m.rub)} RUB)\nПодтверждено списанием: ${s.actualCount}; по тарифам: ${s.estimateCount}; из них с диапазоном: ${s.rangeCount}.\nПокрытие: ${s.actualCount + s.estimateCount}/${s.total}, без оценки: ${s.unknown}. История частичная.\nДля диапазонов взята середина; точное списание не подтверждено.\n10 000 кр. = ${fmt(moneySettings().usdPer10k)} USD. 1 USD = ${fmt(state.settings.rubPerUsd, 4)} RUB.\nОбновлено: ${date(state.updatedAt)}`;
+  const text = `${state.settings.title} · ${SCOPES[reportScope]}\nФайлы: ${names || 'не выбраны'}${periodFilter !== 'all' ? `\nПериод: ${periodLabel}` : ''}\n${s.estimateCount ? 'Средняя оценка' : 'Подтверждённый расход'}: ${total === null ? 'нет данных' : fmt(total)} кр. (${fmt(m.usd)} USD / ${fmt(m.rub)} RUB)\nПодтверждено списанием: ${s.actualCount}; по тарифам: ${s.estimateCount}; из них с диапазоном: ${s.rangeCount}.\nПокрытие: ${s.actualCount + s.estimateCount}/${s.total}, без оценки: ${s.unknown}. История частичная.\nДля диапазонов взята середина; точное списание не подтверждено.\n10 000 кр. = ${fmt(moneySettings().usdPer10k)} USD. 1 USD = ${fmt(state.settings.rubPerUsd, 4)} RUB.\nОбновлено: ${date(state.updatedAt)}`;
   const triggerBtn = e?.currentTarget || document.activeElement;
   try {
     if (typeof navigator?.clipboard?.writeText !== 'function') throw Error('Clipboard unavailable');
@@ -1606,47 +1663,53 @@ function renderSettings() {
     label: 'Копировать настройки',
     scope: 'all',
     getSettings: () => ({ ...state.settings, ...draft, appearance: appearanceDraft }),
-    getStatus: () => (generalStatus.dataset.state === 'dirty' || generalStatus.dataset.state === 'saving' ? 'pending' : 'saved'),
+    getStatus: () => (Object.keys(draft).length || document.querySelector('.appearance-status:is([data-state=saving],[data-state=dirty],[data-state=error])') ? 'pending' : 'saved'),
     download
   });
 
+  copyAll.button.dataset.snapshotAction='copy';
+  copyAll.button.setAttribute('aria-keyshortcuts','P');
+  copyAll.button.title='Копировать снимок (P)';
+  let snapshotBaseline;
+  const applySettings = async patch => {
+    const expected=Object.fromEntries(Object.keys(patch).map(k=>[k,snapshotBaseline[k]]));
+    await mutate({ type:'settings',settings:patch,expected });
+  };
   const applyParsedSnapshot = async parsed => {
     const patch = {
       ...(parsed.general || {}),
       ...(parsed.appearance ? { appearance: parsed.appearance } : {})
     };
-    await mutate({ type: 'settings', settings: patch });
+    await applySettings(patch);
     toast('Снимок настроек применён.');
   };
 
-  const pasteBtn = btn('Вставить / импорт', () => {
+  const openSnapshot = triggerBtn => {
+    snapshotBaseline = {...state.settings,...draft,appearance:appearanceDraft};
+    flushPendingSettings(true);
     openSettingsSnapshotDialog({
-      currentSettings: { ...state.settings, ...draft, appearance: appearanceDraft },
-      getStatus: () => (generalStatus.dataset.state === 'dirty' || generalStatus.dataset.state === 'saving' ? 'pending' : 'saved'),
+      currentSettings: snapshotBaseline,
+      getStatus: () => (Object.keys(draft).length || document.querySelector('.appearance-status:is([data-state=saving],[data-state=dirty],[data-state=error])') ? 'pending' : 'saved'),
       download,
-      triggerBtn: pasteBtn,
+      triggerBtn,
       onApply: applyParsedSnapshot,
       onPromoteDefaults: async parsed => {
-        const userDefaults = promoteToUserDefaults(state.settings, parsed);
-        await mutate({
-          type: 'settings',
-          settings: {
-            ...(parsed.general || {}),
-            ...(parsed.appearance ? { appearance: parsed.appearance } : {}),
-            userDefaults
-          }
-        });
+        const userDefaults = promoteToUserDefaults(snapshotBaseline, parsed);
+        await applySettings({...(parsed.general||{}),...(parsed.appearance?{appearance:parsed.appearance}:{}),userDefaults});
         toast('Снимок применён и сохранён как ваши настройки по умолчанию.');
       },
       onSavePreset: async (name, app) => {
         const nextPreset = { id: 'custom-' + crypto.randomUUID(), name, values: app };
         const customPresets = [...(state.settings.customPresets || []), nextPreset].slice(-20);
-        await mutate({ type: 'settings', settings: { customPresets, appearance: app } });
+        await applySettings({customPresets,appearance:app});
         toast(`Пресет «${name}» сохранён.`);
       }
     });
-  });
-
+  };
+  const pasteBtn = btn('Вставить / импорт', () => openSnapshot(pasteBtn));
+  pasteBtn.dataset.snapshotAction='import';
+  pasteBtn.setAttribute('aria-keyshortcuts','I');
+  pasteBtn.title='Импорт снимка с просмотром изменений (I)';
   const promoteCurrentBtn = btn('Сделать моими по умолчанию', async () => {
     const snapshotSource = { ...state.settings, ...draft, appearance: appearanceDraft };
     flushPendingSettings();
@@ -1834,7 +1897,7 @@ function renderSettings() {
     form,
     ...appearanceSections(s, {
       el, btn, field, input, actions, download,
-      onRefresh: () => render(),
+      openSnapshot,
       registerFlush: fn => pendingFlushes.push(fn),
       onDraft: value => { appearanceDraft = value; },
       save: async value => {
@@ -2257,6 +2320,13 @@ function buildPaletteCommands() {
   ];
 
   if (!state) return cmds;
+  for (const [scope,shortcut] of [['history','H'],['session','E'],['tab','W']]) {
+    if (scope==='tab' && !session?.current) continue;
+    cmds.push({id:'scope-'+scope,group:'Отчёт',title:SCOPES[scope]+' · выбранные проекты',shortcut,keywords:scope+' срез',run:()=>chooseScope(scope)});
+  }
+  if (selected.size) for(const [format,shortcut,name] of [['md','M','Markdown'],['csv','X','CSV']]) {
+    cmds.push({id:'pitch-'+format,group:'Смета по моделям',title:'Скачать смету '+name,subtitle:SCOPES[reportScope]+' · без имён и ID',shortcut,keywords:'pitch export кп смета',run:()=>exportPitch(format)});
+  }
 
   cmds.push(
     { id: 'act-theme', group: 'Быстрые переключатели', title: document.body.classList.contains('light') ? 'Включить тёмную тему' : 'Включить светлую тему', subtitle: 'Строгая палитра R=G=B', keywords: 'theme тема светлая тёмная dark light', run: () => toggleTheme() },
@@ -2339,7 +2409,9 @@ if (cmdBtn) {
 for (const [index, b] of navButtons.entries()) {
   b.onclick = () => { view = b.dataset.view; render(); };
   b.onkeydown = e => {
-    const next = e.key === 'ArrowRight' ? (index + 1) % navButtons.length : e.key === 'ArrowLeft' ? (index - 1 + navButtons.length) % navButtons.length : e.key === 'Home' ? 0 : e.key === 'End' ? navButtons.length - 1 : -1;
+    if(e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const code=e.code||e.key;
+    const next = code === 'ArrowRight' ? (index + 1) % navButtons.length : code === 'ArrowLeft' ? (index - 1 + navButtons.length) % navButtons.length : code === 'Home' ? 0 : code === 'End' ? navButtons.length - 1 : -1;
     if (next < 0) return;
     e.preventDefault();
     navButtons[next].focus?.();
@@ -2359,6 +2431,7 @@ document.addEventListener?.('keydown', e => {
     return;
   }
   if (document.querySelector('dialog[open]')) return;
+  if ((view==='report' || view==='catalog' && document.querySelector('.estimator-card[open]')) && reportKey(e)) return;
   const target = e.target;
   const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
   if (((e.code === 'Slash' && e.shiftKey) || !e.code && e.key === '?') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -2375,6 +2448,14 @@ document.addEventListener?.('keydown', e => {
   }
   const views = ['report', 'catalog', 'settings', 'data'];
   if (e.shiftKey || typing) return;
+  if (view==='settings' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const action = {KeyP:'copy',KeyI:'import'}[e.code];
+    if(action) {
+      e.preventDefault();
+      main.querySelector('[data-snapshot-action="'+action+'"]')?.click();
+      return;
+    }
+  }
   const idx = e.code ? ['Digit1','Digit2','Digit3','Digit4'].indexOf(e.code) : ['1','2','3','4'].indexOf(e.key);
   if (idx >= 0 && ((e.altKey && !e.ctrlKey && !e.metaKey) || (!typing && !e.ctrlKey && !e.metaKey && !e.altKey))) {
     e.preventDefault();
@@ -2396,7 +2477,7 @@ chrome.runtime.onMessage.addListener(m => {
       load(view === 'report').catch(e => toast(e.message, 'error'));
     }, 180);
   }
-  if (m.type === 'view' && m.tabId === tabId) { view = m.view === 'settings' ? 'settings' : 'report'; render(); }
+  if (m.type === 'view' && m.tabId === tabId) { if(m.scope) { reportScope=scopeOf(m.scope); periodFilter='all'; } view = m.view === 'settings' ? 'settings' : 'report'; render(); }
 });
 
 async function start() {
@@ -2407,6 +2488,8 @@ async function start() {
   if (tabId && !new URLSearchParams(location.search).has('view')) {
     const saved = await chrome.storage.session.get('view:' + tabId);
     view = saved['view:' + tabId] || view;
+    const scope = await chrome.storage.session.get('scope:'+tabId);
+    reportScope = scopeOf(scope['scope:'+tabId]);
   }
   try {
     const savedPlan = await chrome.storage?.session?.get?.('estimatorPlan');

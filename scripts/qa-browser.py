@@ -2,6 +2,7 @@
 Use a full Chrome for Testing binary with MV3 support. Only synthetic requests
 are fulfilled, in a disposable profile. No real account or generation needed.
 """
+import csv
 import io
 import json
 import mimetypes
@@ -24,6 +25,8 @@ FILE_ID = '["fixture","demo"]'
 
 
 def route(r):
+    if not mock and r.request.url.startswith("chrome-extension://"):
+        return r.continue_()
     if mock and r.request.url.startswith(ORIGIN + '/'):
         from urllib.parse import urlparse
         name=urlparse(r.request.url).path[1:]
@@ -37,9 +40,15 @@ def route(r):
             if name.endswith('.html'):
                 body=body.replace(b'<head>',b'<head>'+bridge.encode())
             return r.fulfill(content_type=mimetypes.guess_type(name)[0],body=body)
-    if r.request.url == ORIGIN + "/demo":
+    if r.request.url in [ORIGIN + "/demo", ORIGIN + "/demo?second"]:
         return r.fulfill(content_type="text/html", body="""<!doctype html><meta charset="utf-8">
          <body style="background:#888"><button aria-label="Run for 150 credits">Run</button></body>""" + bridge)
+    if r.request.url in [ORIGIN + "/api/live1", ORIGIN + "/api/live2"]:
+        seq = r.request.url[-1]
+        return r.fulfill(json={"id":"demo","workspaceId":"fixture","name":"Студия · Зимняя серия",
+            "edges":[],"nodes":[{"id":"live"+seq,"isModel":True,"data":{"name":"Recraft V3","generations":[
+                {"batchId":"private-batch-"+seq,"order":0,"kind":{"id":"private-id-"+seq},
+                 "createdAt":datetime.now(timezone.utc).isoformat()}]}}]})
     if r.request.url == ORIGIN + "/api/recipes":
         return r.fulfill(json={"id":"demo","workspaceId":"fixture","name":"Студия · Зимняя серия",
             "edges":[],"nodes":[{"id":"n","isModel":True,"data":{"name":"Recraft V3","generations":[
@@ -79,7 +88,7 @@ def shadow_text(cdp):
 
 with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     context = pw.chromium.launch_persistent_context(profile,executable_path=os.environ["CHROME_BIN"],
-        args=[] if mock else [f"--disable-extensions-except={extension}", f"--load-extension={extension}",
+        args=["--disable-lcd-text"] if mock else ["--disable-lcd-text", f"--disable-extensions-except={extension}", f"--load-extension={extension}",
               "--no-first-run", "--disable-background-networking", "--no-default-browser-check"],
         headless=True,viewport={"width":800, "height":600},color_scheme="dark",locale="ru-RU")
     context.set_default_timeout(6000)
@@ -93,11 +102,11 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
         print('Headless shell • mocked Chrome transport, real worker module and IndexedDB')
         host=context.pages[0]
         host.goto(root+'qa-host')
-        host.wait_for_function("document.title==='Ready'")
+        host.wait_for_function("() => document.title==='Ready'")
     else:
         worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
         root = worker.url.rsplit("/", 1)[0] + "/"
-        assert worker.evaluate("chrome.runtime.getManifest().version") == '2.1.0'
+        assert worker.evaluate("chrome.runtime.getManifest().version") == '2.2.0'
         assert worker.evaluate("chrome.action.getPopup({})") == root+"popup.html"
         worker.evaluate("chrome.storage.session.set({fxLastAttempt: Date.now()})")
     site = context.new_page()
@@ -136,18 +145,27 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     popup.locator('#files:not(:disabled)').wait_for()
     if not mock:  # Running popup.html as a separate tab changes the active tab.
         popup.select_option('#files',FILE_ID)
-        popup.wait_for_function("document.querySelector('#amount').innerText.includes('347')")
+        popup.wait_for_function("() => document.querySelector('#amount').innerText.includes('347')")
     assert popup.locator('#files').input_value()==FILE_ID
     popup.locator('#amount').wait_for()
     assert "347" in popup.inner_text('#amount')
     assert popup.locator(".day-column").count()==7
     check(popup,'popup-dark')
+    assert popup.evaluate("document.documentElement.scrollHeight") <= 600
+    assert popup.locator("svg.burn-line .burn-dot").count() == 7
+    popup.locator(".day-column").last.focus()
+    popup.keyboard.press('ArrowLeft')
+    assert popup.evaluate("document.activeElement === document.querySelectorAll('.day-column')[5]")
+    assert "18 кр." in popup.inner_text('.runway-note'), popup.inner_text('.runway-note')
+    check(popup,'spark-focus')
+    popup.locator("#theme").focus()
+    popup.keyboard.press("Shift+Tab")
     popup.keyboard.press('Tab')
     popup.locator('#theme').click()
     popup.locator('body.light').wait_for()
     check(popup,'popup-light')
     popup.locator('#theme').click()
-    popup.wait_for_function("document.querySelector('#theme').textContent==='Системная'")
+    popup.wait_for_function("() => document.querySelector('#theme').textContent==='Системная'")
     popup.emulate_media(color_scheme='light',reduced_motion='reduce')
     popup.locator('body.light').wait_for()
     check(popup,'popup-system')
@@ -210,14 +228,115 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     rpc(panel,{'type':'settings','settings':{'fontSize':14}})
     unknown={**runs[0], 'fileId':'unpriced','fileName':'Без цены','runId':'gap','model':'unlisted fixture','events':[]}
     rpc(panel,{'type':'importRuns','runs':[unknown]})
-    popup.wait_for_function("document.querySelectorAll('#files option').length>=2 && [...document.querySelectorAll('#files option')].some(o=>o.value.includes('unpriced'))")
+    popup.wait_for_function("() => document.querySelectorAll('#files option').length>=2 && [...document.querySelectorAll('#files option')].some(o=>o.value.includes('unpriced'))")
     popup.select_option('#files','["fixture","unpriced"]')
-    popup.wait_for_function("document.querySelector('#basis').innerText.includes('неизвестен')")
+    popup.wait_for_function("() => document.querySelector('#basis').innerText.includes('неизвестен')")
     assert '—' in popup.inner_text('#amount') and not popup.inner_text('#currency')
     check(popup,'unpriced')
+    # Round 2. Inspect real Blob downloads in both surfaces, including
+    # keyboard activation with a non-Latin key on the same physical key.
+    def export(page, ext, *, keyboard=False, selector=""):
+        page.wait_for_timeout(250)
+        with page.expect_download(timeout=6000) as pending:
+            if keyboard:
+                code, key = ('KeyM','ь') if ext=='md' else ('KeyX','ч')
+                page.evaluate("([code,key])=>document.body.dispatchEvent(new KeyboardEvent('keydown',{code,key,bubbles:true,cancelable:true}))", [code,key])
+            else:
+                page.locator(selector+'[data-report-action='+ext+']').click()
+        dl=pending.value
+        assert dl.suggested_filename=='weavy-credits-pitch.'+ext
+        raw=dl.path().read_bytes()
+        content=raw.decode('utf-8-sig')
+        assert not any(t in content for t in ['Зимняя серия','fixture','private-','demo','Вариант','nodeId','token','http'])
+        if ext=='csv':
+            assert raw.startswith(b'\xef\xbb\xbf') and b'\r\n' in raw
+            data=list(csv.DictReader(io.StringIO(content)))
+            assert data[-1]['Модель']=='Итого'
+            return data[-1]
+        assert '**Итого**' in content
+        return content
+
+    popup.select_option('#files',FILE_ID)
+    popup.wait_for_function("() => document.querySelector('#amount').innerText.includes('347')")
+    assert '**347**' in export(popup,'md',keyboard=True)
+    panel.locator('[data-view=report]').click()
+    total=export(panel,'csv')
+    assert (total['Итого, кр.'],total['USD'],total['RUB'])==('347','2.89','243.18'),total
+    panel.locator('[data-period-id="7d"]').click()
+    assert export(panel,'csv',keyboard=True)['Итого, кр.']=='237'
+    panel.locator('[data-period-id="all"]').click()
+    popup.locator('[data-report-action=session]').click()
+    popup.locator('#empty').wait_for()
+    check(popup,'session-empty')
+    second=context.new_page()
+    second.goto(ORIGIN+'/demo?second')
+    second.wait_for_selector("#weavy-credits-extension",state='attached')
+    second.wait_for_timeout(500)
+    for i, current in enumerate([site,second],start=1):
+        current.evaluate("i=>fetch('/api/live'+i).then(r=>r.json())",i)
+        current.wait_for_timeout(600)
+    popup.wait_for_function("() => document.querySelector('#amount').innerText.includes('10')")
+    assert popup.locator('.session-trend svg circle').count()==1
+    check(popup,'session-live')
+    panel.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyE',key:'у',bubbles:true}))")
+    panel.locator('.session-detail summary').click()
+    assert panel.locator('.session-line').count()==2
+    assert '10' in panel.locator('.total').inner_text()
+    resize(320,680)
+    check(panel,'session-tabs',full=True)
+    assert '**10**' in export(panel,'md')
+    panel.locator('[data-report-action=tab]').click()
+    assert '5' in panel.locator('.total').inner_text()
+    check(panel,'tab-only')
+    assert export(panel,'csv')['Итого, кр.']=='5'
+    if mock:
+        popup.locator('[data-report-action=tab]').click()
+        popup.wait_for_function("() => document.querySelector('#amount').innerText.includes('5')")
+        assert export(popup,'csv')['Итого, кр.']=='5'
+        check(popup,'popup-tab')
+    popup.locator('#quick-settings').click()
+    dialog=popup.locator('.quick-dialog')
+    exact=dialog.locator('[name=panelScale]')
+    exact.fill('3,14159265')
+    exact.press("Enter")
+    dialog.get_by_text('Масштаб сохранён').wait_for()
+    assert rpc(panel,{"type":"get"})['state']['settings']['panelScale']==3.14159265
+    check(popup,'quick-settings')
+    dialog.locator('[name=panelScale_slider]').dblclick()
+    popup.wait_for_function("() => document.querySelector('[name=panelScale]').value==='1'")
+    assert rpc(panel,{"type":"get"})['state']['settings']['panelScale']==1
+    popup.evaluate("Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:true})")
+    dialog.get_by_text('Копировать настройки',exact=True).click()
+    text=popup.locator('.diagnostics-dialog textarea')
+    assert json.loads(text.input_value())['general']['panelScale']==1
+    check(popup,'quick-copy')
+    popup.keyboard.press('Escape')
+    dialog.get_by_text('Вставить / импорт',exact=True).click()
+    area=popup.locator('.snapshot-textarea')
+    area.fill('{"schemaVersion":1,"product":"weavy-credits","general":{"panelScale":1.125,"showRub":false}}')
+    check(popup,'quick-import')
+    popup.get_by_text('Применить сейчас',exact=True).click()
+    area.wait_for(state='detached')
+    assert exact.input_value()=='1.125'
+    assert rpc(panel,{"type":"get"})['state']['settings']['showRub'] is False
+    popup.keyboard.press('Escape')
+    panel.locator('[data-view=catalog]').click()
+    card=panel.locator('.estimator-card')
+    if not card.evaluate("d=>d.open"): card.locator('summary').first.click()
+    card.get_by_text('Раскадровка (12 кадр.)',exact=True).click()
+    total=export(panel,'csv',selector='.estimator-plan-list ')
+    assert total['Запуски']=='12' and total['Срез']=='План до запуска'
+    check(panel,'plan-export',full=True)
+    panel.locator('[data-view=settings]').click()
+    panel.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyI',key:'ш',bubbles:true}))")
+    panel.locator('.snapshot-textarea').wait_for()
+    panel.keyboard.press('Escape')
+    assert popup.evaluate("document.getAnimations().length")==0
+    assert panel.evaluate("document.getAnimations().length")==0
+    second.close()
     site.evaluate("history.pushState(null,'','/different')")
     site.wait_for_timeout(1200)
-    assert "347" not in shadow_text(cdp)
+    assert "347" not in shadow_text(cdp) and "357" not in shadow_text(cdp)
     context.close()
     print("screens",len(pixels),"pixels",sum(counts),"non-gray",sum(pixels.values()),"errors",errors)
     assert not errors and not any(pixels.values())

@@ -66,7 +66,7 @@ function carryAssignment(s, previous, target) {
   if(map?.[from]&&!map[to])map[to]=map[from];
  }
 }
-export function ingestSaved(s,values,observedAt) {
+export function ingestSaved(s,values,observedAt,onRekey) {
  s.native.saved??={};
  const affected=new Set();if(!values.length)return affected;
  const slots=new Map();
@@ -88,6 +88,7 @@ export function ingestSaved(s,values,observedAt) {
    if(s.runs[oldKey]){
     const target={...s.runs[oldKey],runId:'saved:'+merged.savedId};
     carryAssignment(s,s.runs[oldKey],target);
+    onRekey?.(oldKey,runKey(target));
     delete s.runs[oldKey];
     s.runs[runKey(target)]=mergeRun(s.runs[runKey(target)],target);
    }
@@ -96,7 +97,7 @@ export function ingestSaved(s,values,observedAt) {
  }
  return affected;
 }
-export function reconcileSaved(s,affected=null) {
+export function reconcileSaved(s,affected=null,onRekey) {
  const normalized=[];
  const saved=Object.values(s.native.saved||{});
  const actual=Object.values(s.runs).filter(r=>r.native?.nodeRunId&&!r.native?.savedHistory);
@@ -139,6 +140,7 @@ export function reconcileSaved(s,affected=null) {
       covered.snapshotConflict=true;
       continue;
      }
+     onRekey?.(storedKey,runKey(covered));
      delete s.runs[storedKey];
     }
     continue;

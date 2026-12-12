@@ -43,3 +43,67 @@ footer{padding:10px 16px;background:var(--bg);border-top:1px solid var(--border)
 @keyframes appear{from{opacity:0;transform:translateY(3px)}}
 @media (prefers-reduced-motion:no-preference){#metrics:not([hidden]),#status:not(:empty){animation:appear .16s ease-out}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;transform:none!important}}
+/* Fit the common case in the toolbar window. Details and dialogs scroll. */
+.headline{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#currency{display:grid;font-size:13px;font-weight:550;text-align:right}
+#metrics #coverage{margin-top:0}
+#metrics #amount{margin:0}
+#metrics .periods div{padding-block:3px}
+#metrics .runway .runway-stat{display:flex;gap:4px;flex-wrap:wrap;justify-content:space-between;align-items:baseline}
+#metrics .runway-stat strong{font-size:13px}
+#metrics .runway{padding-top:5px;margin-top:5px}
+#metrics .runway-metrics{gap:15px}
+#metrics .runway-note{line-height:1.35}
+#metrics .pitch-bar{margin-bottom:5px}
+header{padding-block:10px 7px}
+#scopes .report-scope{margin:8px 0 0;background:var(--surface)}
+#metrics{margin-top:7px}
+#metrics[aria-busy=true]{opacity:.64;pointer-events:none}
+#amount{font-size:34px;margin:1px 0}
+#budget,.periods{margin-top:7px}
+.periods div{padding:5px 9px;gap:0}
+.periods strong{font-size:14px}
+#metrics .runway{margin-block:7px 4px;padding-top:7px}
+#metrics .week-chart{margin-block:3px}
+#metrics .pitch-bar{padding-top:7px;margin-top:5px}
+#status{margin:5px 0}
+footer{padding-block:8px 5px}
+.credits{margin-top:4px}
+#quick-settings{font-size:12px;background:none;border-color:transparent;min-height:26px;padding:2px 6px}
+#quick-settings:hover{background:var(--surface)}
+#version{white-space:nowrap}
+dialog{max-width:calc(100vw - 24px);width:350px;max-height:calc(100vh - 24px);overflow:auto;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:14px;box-shadow:0 10px 40px #0004;padding:14px}
+dialog::backdrop{background:#0008}
+dialog h2{margin:0;font-size:16px}
+dialog p,dialog .small{font-size:12px;color:var(--muted)}
+dialog .actions,.dialoghead,.dialog-footer,.slider-head,.slider-row,.slider-meta,.num-unit-wrap,.radio-pill{display:flex;align-items:center;gap:6px}
+dialog .actions,.dialog-footer{flex-wrap:wrap}
+dialog .actions button{flex:1 1 124px}
+.snapshot-dialog .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.snapshot-dialog .actions button{padding:7px;line-height:1.28}
+.snapshot-dialog .dialog-footer{display:flex;justify-content:flex-end}
+.snapshot-dialog fieldset{margin-block:10px;padding:8px;min-width:0}
+dialog>button,.dialog-footer{width:100%;margin-top:13px}
+dialog .primary,.quick-dialog>button{background:var(--text);color:var(--bg)}
+dialog button:hover:not(:disabled){background:var(--text);color:var(--bg)}
+dialog button,input,textarea{font:inherit;color:inherit;accent-color:var(--text)}
+dialog input:not([type=range],[type=radio]),dialog textarea{background:var(--bg);border:1px solid var(--border);padding:7px;border-radius:7px;min-width:0}
+dialog textarea{resize:vertical;min-height:110px;font:12px/1.45 monospace}
+dialog input[aria-invalid=true]{outline:1px dashed var(--text)}
+.slider-head,.slider-row,.dialoghead{justify-content:space-between}
+.slider-control{margin:12px 0}
+.slider-row{margin-top:6px}
+.slider-row input[type=range]{min-width:0;flex:1;cursor:pointer;touch-action:manipulation}
+.num-unit-wrap input{width:98px}
+.reset-icon-btn{font-size:17px;padding:3px 8px}
+.extended-badge{font-size:11px;color:var(--muted)}
+.snapshot-copy-status:not(:empty){display:block;margin-top:8px}
+.snapshot-validation{margin-block:8px;font-size:13px;overflow-wrap:anywhere}
+.snapshot-diff-list{list-style:none;padding:0;max-height:100px;overflow:auto}
+.snapshot-diff-list li{display:flex;justify-content:space-between;gap:8px}
+.segmented-fieldset{margin-block:10px;min-width:0;border:1px solid var(--border);border-radius:8px}
+.radio-pill{cursor:pointer;min-height:30px;font-size:13px}
+@media (prefers-reduced-motion:no-preference){
+  dialog[open]{animation:appear .16s ease-out}
+  #amount,#currency,select{transition:color .14s,background-color .14s}
+}

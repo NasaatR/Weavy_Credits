@@ -207,6 +207,7 @@ export function sliderWithInput({
   let hasPendingInput = false;
   let isDragging = false;
   let ignoreNextChange = false;
+  let resetFence = false;
   let resetGeneration = 0;
   let dragStartGen = 0;
 
@@ -316,6 +317,7 @@ export function sliderWithInput({
     isDragging = false;
     hasPendingInput = false;
     ignoreNextChange = true;
+    resetFence = true;
     queueMicrotask(() => {
       ignoreNextChange = false;
       dragStartGen = resetGeneration;
@@ -329,11 +331,21 @@ export function sliderWithInput({
 
   // Pointer & keyboard reset guards against pointerup/change race conditions.
   rangeInput.addEventListener('pointerdown', () => {
+    resetFence = false;
     isDragging = true;
     ignoreNextChange = false;
     dragStartGen = resetGeneration;
   });
-  rangeInput.addEventListener('keydown', () => {
+  rangeInput.setAttribute('aria-keyshortcuts','Delete');
+  rangeInput.title += ' · Delete с клавиатуры';
+  rangeInput.addEventListener('keydown', e => {
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ((e.code||e.key)==='Delete') {
+      e.preventDefault();
+      if(!e.repeat)performReset();
+      return;
+    }
+    resetFence = false;
     ignoreNextChange = false;
     dragStartGen = resetGeneration;
   });
@@ -345,6 +357,7 @@ export function sliderWithInput({
   });
   rangeInput.addEventListener('input', () => {
     if (ignoreNextChange || (isDragging && dragStartGen !== resetGeneration)) return;
+    resetFence = false;
     const disp = Number(rangeInput.value);
     if (!Number.isFinite(disp)) return;
     const raw = clampRaw(mapFromDisplay(disp));
@@ -358,8 +371,9 @@ export function sliderWithInput({
   });
   rangeInput.addEventListener('change', () => {
     isDragging = false;
-    if (ignoreNextChange || dragStartGen !== resetGeneration) {
+    if (resetFence || ignoreNextChange || dragStartGen !== resetGeneration) {
       ignoreNextChange = false;
+      syncVisuals(lastCommittedRaw,{skipTextIfFocused:false});
       return;
     }
     const disp = Number(rangeInput.value);
@@ -383,7 +397,9 @@ export function sliderWithInput({
   const parseDraft = () => {
     const raw = numInput.value.trim().replace(',', '.');
     if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
-    const value = normZero(mapFromDisplay(Number(raw)));
+    const parsed=Number(raw);
+    if (!Number.isFinite(parsed) || (parsed===0 && /[1-9]/.test(raw.split(/e/i)[0]))) return null;
+    const value = normZero(mapFromDisplay(parsed));
     return Number.isFinite(value) && value>=min && value<=max &&
       (!integer || Number.isSafeInteger(value)) ? value : null;
   };
@@ -409,6 +425,7 @@ export function sliderWithInput({
     if (!hasPendingInput && numInput.value === String(mapToDisplay(lastCommittedRaw))) return;
     const raw = parseDraft();
     if (raw === null) { revert(); return; }
+    resetFence = false;
     hasPendingInput=false;
     const changed=raw!==lastCommittedRaw;
     lastCommittedRaw=raw;
@@ -754,6 +771,12 @@ export function colorControl({
       s.value = String(val);
       out.textContent = val + unitText;
     };
+    s.setAttribute('aria-keyshortcuts','Delete');
+    s.addEventListener('keydown', e => {
+      if ((e.code||e.key)!=='Delete' || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+      e.preventDefault();
+      if(!e.repeat)applyHex(getDefault(),true);
+    });
     s.addEventListener('input', () => {
       const hsl = APPEARANCE.hexToHsl(currentHex);
       const next = setter(hsl, Number(s.value));

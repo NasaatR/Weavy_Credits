@@ -78,7 +78,7 @@ export function cleanNativeProjection(p){
  }
  return out;
 }
-export function ingestNative(s,raw,pageUrl=null){const p=cleanNativeProjection(raw),n=initNative(s);let count=0;n.lastSeen=p.observedAt;
+export function ingestNative(s,raw,pageUrl=null,onRekey){const p=cleanNativeProjection(raw),n=initNative(s);let count=0;n.lastSeen=p.observedAt;
  for(const f of p.files){const fk=fileKey(f),old=s.files[fk];let url=old?.url||null;try{const u=new URL(pageUrl);if(f.full&&u.pathname.split('/').some(x=>decodeURIComponent(x)===f.fileId))url=safeUrl(pageUrl);}catch{}s.files[fk]={...old,workspaceId:f.workspaceId,fileId:f.fileId,name:f.name||old?.name||f.fileId,url,coverage:'partial',lastSeen:p.observedAt,nativeSeen:true};}
  for(const node of p.nodes)n.nodes[key(node.workspaceId,node.fileId,node.nodeId)]={...node,observedAt:p.observedAt};
  for(const r of p.runs){const k=key(r.recipeId,r.nodeRunId),old=n.pending[k];const terminal=x=>['completed','succeeded','success','failed','cancelled'].includes(String(x).toLowerCase());
@@ -95,7 +95,7 @@ export function ingestNative(s,raw,pageUrl=null){const p=cleanNativeProjection(r
  const filesById=new Map();for(const f of Object.values(s.files)){if(!filesById.has(f.fileId))filesById.set(f.fileId,[]);filesById.get(f.fileId).push(f);}
  const changedFiles=new Set(p.files.map(f=>f.fileId)),changedNodes=new Set(p.nodes.map(v=>key(v.fileId,v.nodeId))),changedRuns=new Set(p.runs.map(v=>key(v.recipeId,v.nodeRunId)));
  const normalized=[];for(const r of Object.values(n.pending)){if(!changedFiles.has(r.recipeId)&&!changedNodes.has(key(r.recipeId,r.nodeId))&&!changedRuns.has(key(r.recipeId,r.nodeRunId)))continue;const matches=filesById.get(r.recipeId)||[];if(matches.length!==1)continue;const f=matches[0],meta=n.nodes[key(f.workspaceId,f.fileId,r.nodeId)];const run={workspaceId:f.workspaceId,fileId:f.fileId,runId:'weavy:'+key(r.recipeId,r.nodeRunId),nodeId:r.nodeId,nodeName:meta?.name||r.nodeId,nodeType:meta?.type||'',model:r.model,createdAt:r.createdAt,updatedAt:r.updatedAt,status:r.status,parameters:r.parameters,resultCount:r.resultCount,events:[],fileName:f.name,fileUrl:f.url,source:'weavy-native:2026-09-22',native:{isModel:meta?.isModel??null,nodeFound:!!meta,estimateModel:s.runs[key(f.workspaceId,'weavy:'+key(r.recipeId,r.nodeRunId))]?.native?.estimateModel||meta?.estimateModel||null,outputs:r.outputs,nodeRunId:r.nodeRunId,recipeRunId:r.recipeRunId,batchId:r.batchId,startedAt:r.startedAt,refundedAt:r.refundedAt,modelHint:meta?.modelHint||meta?.type||''}};normalized.push(run);count++;}if(normalized.length)addRuns(s,normalized);
- const affected=ingestSaved(s,p.saved,p.observedAt);if(p.files.length||p.nodes.length||p.runs.length||p.saved.length)count+=reconcileSaved(s,p.files.length||p.nodes.length||p.runs.length?null:affected);
+ const affected=ingestSaved(s,p.saved,p.observedAt,onRekey);if(p.files.length||p.nodes.length||p.runs.length||p.saved.length)count+=reconcileSaved(s,p.files.length||p.nodes.length||p.runs.length?null:affected,onRekey);
  for(const r of p.prices)n.prices[key(r.name,r.provider,r.modelName,r.modelVariant,r.isByok,JSON.stringify(r.extraDataShape))]=r;
  for(const r of p.menuPrices)n.menuPrices[r.id]=r;
  for(const b of p.batches)n.batches[key(b.workspaceId,b.fileId,b.batchId)]=b;

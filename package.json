@@ -1,11 +1,12 @@
 {
   "name": "weavy-credits",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.js",
     "build": "node scripts/build.mjs",
+    "audit-runtime": "node scripts/audit-runtime.mjs",
     "test:reference": "node --test tests/reference/tests/*.test.js",
     "preview": "node scripts/preview-server.mjs",
     "package": "python3 scripts/package.py"

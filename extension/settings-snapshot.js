@@ -60,7 +60,9 @@ export function buildSettingsSnapshot(settings = {}, { scope = 'all', status = '
       } else if (k === 'theme') {
         general[k] = ['light','system'].includes(settings[k]) ? settings[k] : 'dark';
       } else if (k === 'title') {
-        general[k] = text(settings[k], 48) || DEFAULTS.title;
+        // Personal titles are unrestricted free text. Keep them local, while
+        // still accepting titles from previous schema-1 snapshots on import.
+        if (!settings[k] || settings[k]===DEFAULTS.title) general[k]=DEFAULTS.title;
       } else if (k === 'fontSize') {
         const n = number(settings[k]);
         general[k] = n !== null ? Math.max(8, n) : DEFAULTS.fontSize;
@@ -283,6 +285,7 @@ export function resolveSnapshotPatch(parsed, currentSettings = {}, mode = 'merge
   if (parsed.general) {
     if (isReplace) {
       for (const k of GENERAL_KEYS) {
+        if (k==='title' && !Object.hasOwn(parsed.general,k)) continue;
         patch[k] = Object.prototype.hasOwnProperty.call(parsed.general, k) ? parsed.general[k] : DEFAULTS[k];
       }
     } else {
@@ -419,7 +422,7 @@ export function openSettingsSnapshotDialog({
 
   const intro = document.createElement('p');
   intro.className = 'small muted';
-  intro.textContent = 'Вставьте скопированный JSON настроек или оформления. Проверяются схема, единицы и границы; приватные данные проектов сюда не входят.';
+  intro.textContent = 'Вставьте скопированный JSON настроек или оформления. Перед применением проверьте список изменений. Данные проектов в снимок не входят.';
 
   const toolbar = document.createElement('div');
   toolbar.className = 'actions';
@@ -490,8 +493,8 @@ export function openSettingsSnapshotDialog({
 
   const validate = () => {
     revision++;
-    const raw = area.value.trim();
-    if (!raw) {
+    const raw = area.value;
+    if (!raw.trim()) {
       parsedSnapshot = null;
       validationBox.replaceChildren();
       const p = document.createElement('p');
@@ -550,17 +553,18 @@ export function openSettingsSnapshotDialog({
   };
 
   const pasteBtn = mkBtn('Вставить из буфера', async () => {
+    const before=revision;
     try {
       if (typeof navigator?.clipboard?.readText !== 'function') {
         throw Error('Чтение буфера недоступно — вставьте через Ctrl+V в поле ниже.');
       }
-      const before=revision;
       const txt = await navigator.clipboard.readText();
-      if(before!==revision)return;
+      if(before!==revision || !dialog.isConnected)return;
       if (!txt) throw Error('Буфер обмена пуст.');
       area.value = txt;
       validate();
     } catch (e) {
+      if (before!==revision || !dialog.isConnected) return;
       validationBox.replaceChildren();
       const p = document.createElement('p');
       p.className = 'small warn';
@@ -574,11 +578,11 @@ export function openSettingsSnapshotDialog({
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
     fileInput.accept = '.json,application/json';
+    const before=revision;
     fileInput.onchange = async () => {
       const f = fileInput.files?.[0];
       fileInput.onchange = null;
-      if (!f) return;
-      const before=revision;
+      if (!f || before!==revision || !dialog.isConnected) return;
       try{
         if(f.size>1024*1024)throw Error('Размер файла превышает 1 МБ.');
         const contents=await f.text();
@@ -639,6 +643,8 @@ export function openSettingsSnapshotDialog({
   });
 
   presetRow.append(presetName, savePresetBtn);
+  presetRow.hidden=!onSavePreset;
+  promoteBtn.hidden=!onPromoteDefaults;
 
   const footer = document.createElement('div');
   footer.className = 'dialog-footer';
@@ -674,5 +680,5 @@ export function promoteToUserDefaults(settings, parsed = null, mode = 'merge') {
       }
     : settings;
   const snap = buildSettingsSnapshot(source, { scope: 'all', status: 'saved' });
-  return cleanUserDefaults({ general: snap.general, appearance: snap.appearance });
+  return cleanUserDefaults({ general:{...snap.general,title:source.title}, appearance:snap.appearance });
 }

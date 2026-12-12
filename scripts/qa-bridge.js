@@ -5,7 +5,7 @@ const host = location.pathname === '/qa-host';
 const channel = new BroadcastChannel('synthetic-weavy-credits');
 const handlers = new Set(), waiting = new Map(), storage = {};
 const sender = {id:'fixture', url:app ? location.href : 'chrome-extension://fixture'+location.pathname,
-                ...(app ? {tab:{id:5}} : {})};
+                ...(app ? {tab:{id:location.search==='?second'?6:5}} : {})};
 const dispatch = (msg, from, done) => {
   for(const f of handlers) if(f(msg,from,done)===true)return;
   done(null);

@@ -279,7 +279,7 @@ label, .label, .switch-label, .radio-pill-title, .money-result strong { overflow
 }
 .hero {
   padding: 20px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 4%, var(--surface)) 0%, var(--surface) 100%);
+  background: var(--surface);
 }
 .label {
   font-size: var(--small);
@@ -1203,6 +1203,8 @@ input[type=checkbox].switch-input {
 .snapshot-copy-status[data-state=error] { color: var(--warn); }
 .snapshot-textarea { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 150px; margin: 8px 0; }
 .snapshot-validation { margin: 8px 0; }
+.snapshot-dialog > .actions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(126px,100%),1fr)); align-items: stretch; }
+.snapshot-dialog > .actions button { padding: 8px; line-height: 1.3; }
 .snapshot-diff-list {
   list-style: none;
   margin: 8px 0 0;

@@ -18,10 +18,10 @@
   </header>
   <main>
     <select id="files" aria-label="Файл Weavy" disabled><option>Загрузка…</option></select>
+    <div id="scopes"></div>
     <section id="metrics" hidden>
       <div class="label" id="basis"></div>
-      <div id="amount"></div>
-      <div id="currency"></div>
+      <div class="headline"><div id="amount"></div><div id="currency"></div></div>
       <div id="coverage"></div>
       <div id="budget" hidden>
         <div class="spread"><strong id="limit"></strong><span id="percent"></span></div>
@@ -32,6 +32,7 @@
         <div><span>За 7 дней</span><strong id="week"></strong></div>
       </div>
       <div id="pace"></div>
+      <div id="pitch"></div>
     </section>
     <p id="empty" hidden></p>
     <p id="status" role="status" aria-live="polite"></p>
@@ -43,7 +44,7 @@
       <button id="copy" title="Копировать сводку (C)" disabled>Копировать</button>
       <button id="dock" aria-pressed="false" title="Виджет в Weavy (D)" disabled>Виджет</button>
     </div>
-    <div class="spread credits"><span>Made by Nasaat</span><span id="version"></span></div>
+    <div class="spread credits"><span>Made by Nasaat</span><button id="quick-settings" aria-haspopup="dialog" title="Быстрые настройки и снимок (P)" disabled>Снимок и масштаб</button><span id="version"></span></div>
   </footer>
   <script type="module" src="popup.js"></script>
 </body></html>

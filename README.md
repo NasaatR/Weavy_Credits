@@ -1,7 +1,7 @@
 # WEAVY CREDITS
 
 [![CI](https://github.com/NasaatR/Weavy_Credits/actions/workflows/check.yml/badge.svg)](https://github.com/NasaatR/Weavy_Credits/actions/workflows/check.yml)
-![Release v2.1.0](https://img.shields.io/badge/release-v2.1.0-181818?style=flat-square&labelColor=353535)
+![Release v2.2.0](https://img.shields.io/badge/release-v2.2.0-181818?style=flat-square&labelColor=353535)
 ![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-181818?style=flat-square&labelColor=353535)
 ![UI Russian](https://img.shields.io/badge/UI-Russian-181818?style=flat-square&labelColor=353535)
 
@@ -11,7 +11,15 @@ Chrome Manifest V3 extension for tracking and estimating credit usage from saved
 
 ---
 
-## What changed in 2.1.0
+## What changed in 2.2.0
+
+Select a project in the popup. **История** shows saved history, **Сессия** shows new dated runs across tabs and **Вкладка** isolates the source tab. The first tab to observe a qualifying run gets the cost. The initiating tab may be different. Open **Расход по проектам и вкладкам** in the report to see project subtotals and closed tabs. A browser restart or extension reload clears these assignments while retaining history.
+
+The SVG shows seven local calendar days in history or seven equal intervals ending now in session views. Focus it and use the arrow keys to inspect costs. A gap means there is no recorded price for that interval. A confirmed zero has a point on the baseline.
+
+**Смета по моделям** saves Markdown or CSV in one click. Use the report for the chosen projects, scope and period, or the pre-flight calculator for a plan. The exports contain model groups, confirmed net charges, estimate ranges, unpriced counts and independently rounded USD and RUB totals at the displayed rates. Free text and identifiers stay out. Unrecognized names receive local numbered labels. The separate **CSV с ID** and backups are internal files.
+
+## Daily pace and forecast
 
 Click the toolbar icon to check today's spend, see the last seven days, switch files, copy a summary or open **Весь отчёт**. The report keeps the full history, model corrections, budget and estimator. Drag the dock by its handle or focus it and use the arrow keys. Hold Shift for one-pixel adjustments.
 
@@ -19,11 +27,11 @@ Daily pace divides the last seven local calendar days of priced activity by seve
 
 ## Download and install
 
-Version **2.1.0**, Chrome **116+**. **[Download the ready-to-load ZIP](downloads/WEAVY-CREDITS-2.1.0.zip)** (`SHA256SUMS` verified in `downloads/`). The archive contains **`WEAVY-CREDITS-2.1.0/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (unpacked developer extension, not Chrome Web Store signed; no build tools required to install).
+Version **2.2.0**, Chrome **116+**. **[Download the ready-to-load ZIP](downloads/WEAVY-CREDITS-2.2.0.zip)** (`SHA256SUMS` verified in `downloads/`). The archive contains **`WEAVY-CREDITS-2.2.0/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (unpacked developer extension, not Chrome Web Store signed; no build tools required to install).
 
 1. Extract the archive completely.
 2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
-3. Select the extracted **`WEAVY-CREDITS-2.1.0/extension`** directory, reload an open `https://app.weavy.ai/` project, and open its saved history.
+3. Select the extracted **`WEAVY-CREDITS-2.2.0/extension`** directory, reload an open `https://app.weavy.ai/` project, and open its saved history.
 4. Click the toolbar icon and choose **Весь отчёт**. Unpriced models expose an inline searchable picker directly under the total; selecting a model applies immediately for equivalent names or as a node/run exception.
 
 **Updating:** back up data in Settings, replace all files in the existing **`extension`** directory, click **Reload** in `chrome://extensions`, and reload open Weavy tabs. Keep the installed extension directory to preserve local history.
@@ -43,14 +51,14 @@ Version **2.1.0**, Chrome **116+**. **[Download the ready-to-load ZIP](downloads
 
 ## Settings snapshot copy/paste & default promotion
 
-Transfer, inspect, or promote your configuration via **Настройки** without exposing project names, prompt data, or local coordinates.
+Use **Снимок и масштаб** in the popup or **Настройки** in the panel. Snapshots omit custom titles, project data and coordinates. A conflicting edit in another window requires a fresh preview.
 
 | Action | Behavior |
 | --- | --- |
 | **Копировать настройки / Копировать оформление** | Copies an allowlisted JSON snapshot (`schemaVersion: 1`, `product: "weavy-credits"`, explicit `0`/`false`, units & save state) with modal + download fallback if clipboard access is blocked. |
 | **Вставить / импорт** | Validates pasted JSON or `.json` files and shows a line-by-line `old → new` diff before applying. |
 | **Обновить указанные** (*Merge*) | Applies only the keys present in the snapshot while keeping your active theme and remaining settings intact. |
-| **Заменить все** (*Replace*) | Resets unspecified keys back to factory/theme defaults alongside the imported values. |
+| **Заменить все** (*Replace*) | Resets unspecified portable keys to defaults. A missing personal title keeps the local title. |
 | **Сделать по умолчанию / Сохранить как пресет** | Promotes imported or current settings (including flushed pending edits) into **Мои по умолчанию** or saves a reusable dock appearance preset. |
 
 ---
@@ -61,6 +69,11 @@ Shortcuts use physical `KeyboardEvent.code`, so `Ctrl+K`, `/`, `?`, and `1`–`4
 
 | Shortcut | Action |
 | --- | --- |
+| Report or popup `H` / `E` / `W` | History, browser session, source tab |
+| `M` / `X` | Download model breakdown as Markdown or CSV for the visible report or open plan |
+| Popup `P` | Open quick settings, snapshot and dock scale |
+| Settings `P` / `I` | Copy settings or preview an import |
+| Focused slider `Delete` | Reset to the current default, also available by double-click |
 | Popup `R` / `S` / `C` / `D` / `T` | Open report / settings, copy summary, toggle dock, cycle theme |
 | `Ctrl+K` / `Cmd+K` / `?` | Open Command Palette & shortcut hints |
 | `1`–`4` or `Alt+1`–`Alt+4` | Switch views (*Отчёт*, *Тарифы моделей*, *Настройки*, *Данные*) |
@@ -90,13 +103,13 @@ Requires Node.js 24+, npm, and Python 3.9+ (for packaging).
 ```sh
 npm ci
 npm run build        # or: python build.py
-node scripts/audit-runtime.mjs
+npm run audit-runtime
 npm test
 npm run test:reference
 npm run preview      # synthetic UI server at http://127.0.0.1:18765 (?width=320&theme=light&font=22)
 npm run package      # deterministic ZIP in downloads/
 ```
 
-See [the 2.1.0 test record](docs/TESTING.md) for reproduction steps, browser coverage and limitations.
+See [the 2.2.0 test record](docs/TESTING.md) for reproduction steps, browser coverage and limitations.
 
 Maintained by [NasaatR](https://github.com/NasaatR). Made by Nasaat. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

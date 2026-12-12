@@ -1,23 +1,61 @@
-/* A fixed seven-day strip with an expandable numeric alternative. */
-.runway { margin-block: 12px; padding-block: 12px 0; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; container-type: inline-size; }
-.runway-metrics { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap:8px; }
-.runway-stat { display:grid; gap:3px; overflow-wrap:anywhere; }
+/* Shared between the toolbar and the side panel. */
+.report-scope, .pitch-bar, .runway { font-variant-numeric:tabular-nums; }
+.report-scope {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px;
+  padding:3px; border-radius:10px; background:var(--bg); border:1px solid var(--border);
+  margin:0 0 11px;
+}
+.report-scope button, .pitch-bar button {
+  font-size:clamp(12px,var(--control,13px),15px); line-height:1.28; overflow-wrap:anywhere;
+  min-height:32px; min-width:0; padding:6px; border-radius:7px; font-weight:550;
+}
+.report-scope button { background:transparent; color:var(--muted); border-color:transparent; }
+.report-scope button:disabled { opacity:.64; }
+.report-scope button[aria-pressed=true]:not(:disabled) {
+  background:var(--text); color:var(--bg); border-color:var(--text); font-weight:650;
+}
+.report-scope button:hover:not(:disabled), .week-chart .day-column:hover:not(:disabled) { transform:none; box-shadow:none; }
+.pitch-bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; border-top:1px solid var(--border); padding-top:10px; margin-top:10px; }
+.pitch-info { display:grid; flex:1 1 98px; overflow-wrap:anywhere; line-height:1.35; gap:1px; }
+.pitch-info strong { font-size:clamp(12px,var(--control,13px),16px); font-weight:600; }
+.pitch-info span,.session-note,.hero .session-detail { font-size:var(--small,12px); color:var(--muted); }
+.pitch-bar button { padding-inline:10px; }
+.session-note { margin:0 0 6px; }
+.hero .session-detail { border:none; box-shadow:none; background:none; padding:0; margin:4px 0; }
+.hero .session-detail summary { padding:3px 0; min-height:24px; font-weight:500; color:inherit; font-size:inherit; }
+.session-file { color:var(--text); display:block; margin-block:7px 3px; overflow-wrap:anywhere; }
+.session-line { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px; padding-block:2px; }
+.session-line b { color:var(--text); font-weight:600; }
+.runway { margin-block:10px 6px; padding-block:10px 0; border-top:1px solid var(--border); container-type:inline-size; }
+.runway-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.runway-stat { display:grid; gap:1px; overflow-wrap:anywhere; }
 .runway-stat span,.runway-note,.pace-info,.day-column { font-size:var(--small,12px); color:var(--muted); }
 .runway-stat strong { font-size:var(--font,14px); font-weight:620; color:var(--text); }
-.week-chart { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; margin-block:12px 8px; }
-.day-column { display:grid; grid-template-rows:34px auto; gap:4px; text-align:center; position:relative; }
-.day-column::before { content:""; position:absolute; inset:0 0 auto; height:34px; background:color-mix(in srgb,var(--text) 6%,transparent); border-radius:4px; }
-.day-fill { align-self:stretch; transform-origin:bottom; transform:scaleY(var(--level)); background:currentColor; border-radius:4px; }
-.day-column[data-state=zero]::before { box-shadow:inset 0 -2px currentColor; }
-.day-column[data-state=unknown]::before { background:repeating-linear-gradient(135deg,transparent 0 4px,var(--border) 4px 6px); }
-.day-column small { font-size:11px; }
-.day-column:last-child { color:var(--text); font-weight:700; }
-.day-column:hover {color:var(--text);}
-.runway .pace-info { margin:4px 0 0; padding:0; border:none; background:none; box-shadow:none; line-height:1.5; }
+.week-chart { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); position:relative; margin:7px auto 4px; max-width:440px; isolation:isolate; }
+.week-chart svg.burn-line { position:absolute; inset:0 0 auto; display:block; width:100%; height:auto; align-self:start; pointer-events:none; fill:none; stroke:currentColor; stroke-linejoin:round; stroke-linecap:round; }
+.burn-base { stroke:var(--muted); opacity:.52; stroke-dasharray:1 4; stroke-width:1; }
+.burn-path { stroke-width:1.8; vector-effect:non-scaling-stroke; }
+.burn-dot { stroke-width:1.6; fill:currentColor; }
+.burn-dot.is-estimate { fill:var(--surface); }
+.week-chart .day-column { grid-row:1; z-index:1; display:flex; align-items:end; justify-content:center; padding:0; min-height:40px; line-height:1.4; min-width:0; border:0; border-radius:6px; background:none; color:var(--muted); }
+.week-chart .day-column small { font-size:11px; font-weight:520; padding-top:105%; }
+.week-chart .day-column:last-child, .week-chart .day-column.is-current { color:var(--text); }
+.week-chart .day-column.is-current, .week-chart .day-column:hover:not(:disabled) { background:color-mix(in srgb,var(--text) 6%,transparent); }
+.week-chart .day-column[data-state=unknown] small { text-decoration:underline dotted; }
+.runway .pace-info { margin:1px 0 0; padding:0; border:none; background:none; box-shadow:none; line-height:1.5; }
 .runway .pace-info summary { width:fit-content; color:inherit; font-size:inherit; padding:3px 0; min-height:24px; cursor:pointer; font-weight:500; text-decoration:underline; text-decoration-color:var(--border); text-underline-offset:3px; }
 .runway .pace-info summary:hover { color:var(--text); }
 .runway .pace-info p { margin:6px 0; }
 .day-detail { color:var(--text); padding:3px 0; }
 @container (max-width:235px){ .runway-metrics{grid-template-columns:1fr;} }
-@keyframes rise-day { from { transform:scaleY(0); } }
-@media (prefers-reduced-motion:no-preference) { .day-fill { animation:rise-day 200ms cubic-bezier(.22,1,.36,1); } }
+@container (max-width:296px){ .session-trend .day-column:not(:nth-child(2n)) small { visibility:hidden; } }
+@keyframes burn-in { from { opacity:.25; transform:translateY(2px); } }
+@media (prefers-reduced-motion:no-preference) {
+  .burn-line, .pace-info[open] .day-detail, .session-detail[open] .session-line { animation:burn-in 175ms cubic-bezier(.22,1,.36,1); }
+  .burn-dot { transition:r .13s ease-out; }
+  .report-scope button, .pitch-bar button { transition:color .12s,background-color .14s,border-color .14s,transform .12s; }
+  .report-scope button:active:not(:disabled), .pitch-bar button:active:not(:disabled) { transform:scale(.97); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .week-chart *, .report-scope *, .pitch-bar * { animation:none!important; transition:none!important; transform:none!important; }
+}

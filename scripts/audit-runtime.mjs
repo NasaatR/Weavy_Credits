@@ -4,7 +4,16 @@ const root=new URL('../extension/',import.meta.url),manifest=JSON.parse(fs.readF
 assert.deepEqual(manifest.permissions,['sidePanel','storage'],'Unexpected permission expansion');
 assert.deepEqual(manifest.host_permissions,['https://app.weavy.ai/*','https://www.cbr.ru/*']);
 assert.equal(manifest.content_security_policy.extension_pages,"script-src 'self'; object-src 'none'");
-const version=JSON.parse(fs.readFileSync(new URL('../package.json',root))).version;
+const pkg=JSON.parse(fs.readFileSync(new URL('../package.json',root)));
+const lock=JSON.parse(fs.readFileSync(new URL('../package-lock.json',root)));
+const version=pkg.version;
+assert.equal(lock.version,version);
+assert.equal(lock.packages[''].version,version);
+assert.deepEqual(Object.keys(pkg.dependencies||{}),[], 'Runtime dependencies require review');
+assert.deepEqual(Object.keys(pkg.optionalDependencies||{}),[]);
+assert.deepEqual(manifest.optional_permissions||[],[]);
+assert.deepEqual(manifest.optional_host_permissions||[],[]);
+assert.equal(manifest.minimum_chrome_version,'116');
 assert.equal(manifest.version,version);
 assert.equal(manifest.version_name,version);
 assert.equal(manifest.action.default_popup,'popup.html');

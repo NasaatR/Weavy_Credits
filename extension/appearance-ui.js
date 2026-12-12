@@ -1,7 +1,7 @@
 import {dockIcon} from './dock-icon.js';
 import {APPEARANCE} from './appearance.js';
 import {sliderWithInput, segmentedControl, switchControl, colorControl} from './controls.js';
-import {copySettingsControl, openSettingsSnapshotDialog, promoteToUserDefaults} from './settings-snapshot.js';
+import {copySettingsControl} from './settings-snapshot.js';
 
 export function applyPageAppearance(settings) {
   const a = APPEARANCE.effective(settings);
@@ -35,7 +35,7 @@ export function applyPageAppearance(settings) {
 
 export function appearanceSections(
   settings,
-  { el, btn, actions, save, saveSettings, download, onRefresh, registerFlush, onDraft }
+  { el, btn, actions, save, saveSettings, download, openSnapshot, registerFlush, onDraft }
 ) {
   let value = APPEARANCE.snapshot(settings.appearance);
   let savedValue = APPEARANCE.snapshot(settings.appearance);
@@ -302,48 +302,8 @@ export function appearanceSections(
     download
   });
 
-  const pasteAppBtn = btn('Вставить / импорт', () => {
-    openSettingsSnapshotDialog({
-      currentSettings: { ...settings, appearance: value },
-      getStatus: () => (dirty || busy ? 'pending' : 'saved'),
-      download,
-      triggerBtn: pasteAppBtn,
-      onApply: async parsed => {
-        if (parsed.general && saveSettings) {
-          await saveSettings({ ...parsed.general, ...(parsed.appearance ? { appearance: parsed.appearance } : {}) });
-          onRefresh?.();
-          return;
-        }
-        if (parsed.appearance) {
-          await commitImmediate(parsed.appearance);
-          value = APPEARANCE.snapshot(parsed.appearance);
-          paint();
-        }
-      },
-      onPromoteDefaults: async parsed => {
-        const userDefaults = promoteToUserDefaults({ ...settings, appearance: value }, parsed);
-        const patch = { userDefaults };
-        if (parsed.general) Object.assign(patch, parsed.general);
-        if (parsed.appearance) patch.appearance = parsed.appearance;
-        if (saveSettings) await saveSettings(patch);
-        settings.userDefaults = userDefaults;
-        if (parsed.general) {
-          onRefresh?.();
-          return;
-        }
-        if (parsed.appearance) await commitImmediate(parsed.appearance);
-        else paint();
-      },
-      onSavePreset: async (name, app) => {
-        const nextPreset = { id: 'custom-' + crypto.randomUUID(), name, values: APPEARANCE.snapshot(app) };
-        customPresets = APPEARANCE.sanitizePresets([...customPresets, nextPreset]).slice(0, 20);
-        settings.customPresets = customPresets;
-        if (saveSettings) await saveSettings({ customPresets, appearance: app });
-        value = APPEARANCE.snapshot(app);
-        paint();
-      }
-    });
-  });
+  // Both entry points use the same guarded preview and commit path.
+  const pasteAppBtn = btn('Вставить / импорт', () => openSnapshot(pasteAppBtn));
 
   const savePresetBtn = btn('+ В пресеты', async () => {
     const name = 'Мой стиль ' + (customPresets.length + 1);
