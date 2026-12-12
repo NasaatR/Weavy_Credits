@@ -28,11 +28,11 @@ test('appearance normalization preserves meaningful zeros and separates page fro
  for(const key of ['borderRadius','dockBlur','dockShadow','dockBorderWidth','settingsPatternOpacity'])assert.equal(s.appearance[key],0);
  assert.equal(s.appearance.settingsBgColor,'#1e1e1e');assert.equal(APPEARANCE.normalize({...s.appearance,bgColor:'#123456'}).settingsBgColor,'#1e1e1e');
  assert.equal(APPEARANCE.normalize({borderRadius:99}).borderRadius,99);
- assert.equal(APPEARANCE.normalize({borderRadius:5000}).borderRadius,1000);
+ assert.equal(APPEARANCE.normalize({borderRadius:5000}).borderRadius,5000);
 });
-test('appearance migration keeps the previous accent and manual currency settings',()=>{
+test('appearance migration neutralizes old accent by luminance and keeps manual currency settings',()=>{
  const s=initial();delete s.settings.appearance;s.settings.accent='#C9F28B';s.settings.creditPlan='custom';s.settings.usdPer10k=79;
- const upgraded=migrate(s);assert.equal(upgraded.settings.appearance.accentColor,'#C9F28B');assert.equal(upgraded.settings.usdPer10k,79);
+ const upgraded=migrate(s);assert.equal(upgraded.settings.appearance.accentColor,'#e4e4e4');assert.equal(upgraded.settings.usdPer10k,79);
 });
 test('undated history uses a custom price only with explicit opt-in and still detects ambiguity',()=>{
  const r=cleanRun({workspaceId:'w',fileId:'f',runId:'r',model:'GPT Image 1 Edit',status:'completed',resultCount:2,native:{savedHistory:true},parameters:{}});

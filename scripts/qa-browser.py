@@ -1,0 +1,224 @@
+"""Optional offline integration check: pip install playwright pillow, then set CHROME_BIN.
+Use a full Chrome for Testing binary with MV3 support. Only synthetic requests
+are fulfilled, in a disposable profile. No real account or generation needed.
+"""
+import io
+import json
+import mimetypes
+import os
+import tempfile
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+from playwright.sync_api import sync_playwright
+from PIL import Image, ImageChops
+
+extension = Path(os.environ.get("EXTENSION_DIR", Path(__file__).resolve().parents[1] / "extension")).resolve()
+dest = Path(os.environ.get("QA_DIR", ".cache/browser"))
+dest.mkdir(parents=True, exist_ok=True)
+errors, pixels, counts = [], {}, []
+mock = os.environ.get("MOCK_MV3")=="1"
+bridge = '<script type="module" src="/qa-bridge.js"></script>' if mock else ""
+ORIGIN = "https://app.weavy.ai"
+NOW = datetime.now(timezone.utc)
+FILE_ID = '["fixture","demo"]'
+
+
+def route(r):
+    if mock and r.request.url.startswith(ORIGIN + '/'):
+        from urllib.parse import urlparse
+        name=urlparse(r.request.url).path[1:]
+        if name=='qa-host':
+            return r.fulfill(content_type='text/html',body='<!doctype html>'+bridge)
+        if name=='qa-bridge.js':
+            return r.fulfill(content_type='application/javascript',body=Path(__file__).with_name(name).read_text())
+        asset=(extension/name).resolve()
+        if asset.is_relative_to(extension) and asset.is_file():
+            body=asset.read_bytes()
+            if name.endswith('.html'):
+                body=body.replace(b'<head>',b'<head>'+bridge.encode())
+            return r.fulfill(content_type=mimetypes.guess_type(name)[0],body=body)
+    if r.request.url == ORIGIN + "/demo":
+        return r.fulfill(content_type="text/html", body="""<!doctype html><meta charset="utf-8">
+         <body style="background:#888"><button aria-label="Run for 150 credits">Run</button></body>""" + bridge)
+    if r.request.url == ORIGIN + "/api/recipes":
+        return r.fulfill(json={"id":"demo","workspaceId":"fixture","name":"Студия · Зимняя серия",
+            "edges":[],"nodes":[{"id":"n","isModel":True,"data":{"name":"Recraft V3","generations":[
+                {"batchId":"b","order":0,"kind":{"id":"a"},"createdAt":(NOW-timedelta(days=1)).isoformat()}]}}]})
+    return r.abort()
+
+
+def check(page, name, full=False):
+    page.wait_for_timeout(300)
+    blob = page.screenshot(full_page=full, animations='disabled')
+    (dest / (name + ".png")).write_bytes(blob)
+    im = Image.open(io.BytesIO(blob)).convert('RGB')
+    red, green, blue = im.split()
+    mask = ImageChops.lighter(ImageChops.difference(red,green),ImageChops.difference(green,blue))
+    non_gray = sum(mask.histogram()[1:])
+    pixels[name] = non_gray
+    counts.append(im.width*im.height)
+    print(name, im.size, "non-gray", non_gray, "bounds", mask.getbbox(), flush=True)
+    overflow=page.evaluate("document.documentElement.scrollWidth - innerWidth")
+    assert overflow <= 0, (name, overflow)
+
+
+def rpc(page, msg):
+    answer = page.evaluate("m=>chrome.runtime.sendMessage(m)", msg)
+    assert isinstance(answer,dict) and 'error' not in answer, answer
+    return answer
+
+
+def shadow_text(cdp):
+    def visit(n):
+        if n.get('nodeType') == 3:
+            yield n['nodeValue']
+        for c in n.get('children', []) + n.get('shadowRoots', []):
+            yield from visit(c)
+    return ' '.join(visit(cdp.send('DOM.getDocument', {'depth':-1,'pierce':True})['root']))
+
+
+with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
+    context = pw.chromium.launch_persistent_context(profile,executable_path=os.environ["CHROME_BIN"],
+        args=[] if mock else [f"--disable-extensions-except={extension}", f"--load-extension={extension}",
+              "--no-first-run", "--disable-background-networking", "--no-default-browser-check"],
+        headless=True,viewport={"width":800, "height":600},color_scheme="dark",locale="ru-RU")
+    context.set_default_timeout(6000)
+    def log_error(e):
+        errors.append(str(e.error))
+        print('Error', e.error,flush=True)
+    context.on("weberror", log_error)
+    context.route("**/*",route)
+    if mock:
+        root=ORIGIN+'/'
+        print('Headless shell • mocked Chrome transport, real worker module and IndexedDB')
+        host=context.pages[0]
+        host.goto(root+'qa-host')
+        host.wait_for_function("document.title==='Ready'")
+    else:
+        worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
+        root = worker.url.rsplit("/", 1)[0] + "/"
+        assert worker.evaluate("chrome.runtime.getManifest().version") == '2.1.0'
+        assert worker.evaluate("chrome.action.getPopup({})") == root+"popup.html"
+        worker.evaluate("chrome.storage.session.set({fxLastAttempt: Date.now()})")
+    site = context.new_page()
+    site.goto(ORIGIN+"/demo")
+    site.wait_for_selector("#weavy-credits-extension",state='attached')
+    site.evaluate("fetch('/api/recipes').then(r=>r.json())")
+    site.wait_for_timeout(650)
+    cdp = context.new_cdp_session(site)
+    assert "≈ 5 кр." in shadow_text(cdp),shadow_text(cdp)[-500:]
+    assert "150 кр." in site.locator('body').inner_text()
+    site.locator('button').evaluate("b=>b.setAttribute('aria-label','Generate 2,5 credits')")
+    site.get_by_text("≈ 2,5 кр.").wait_for()
+    tab = 5 if mock else worker.evaluate("async()=> (await chrome.tabs.query({url:'https://app.weavy.ai/*'}))[0].id")
+    panel=context.new_page()
+    panel.goto(root+"panel.html?tab="+str(tab))
+    panel.locator('.total').wait_for()
+    rpc(panel, {"type":"settings","settings":{"fxMode":"manual","theme":"dark"}})
+    runs=[]
+    for i, amount in enumerate([52,13,31,9,83,27,17,110]):
+        runs.append({"workspaceId":"fixture","fileId":"demo","runId":"run"+str(i),"nodeId":"n"+str(i),
+             "model":"Recraft V3","nodeName":"Вариант "+str(i+1),"createdAt":(NOW-timedelta(days=i)).isoformat(),
+             "status":"completed","resultCount":1,"events":[{"kind":"debit","id":"t"+str(i),"credits":amount}]})
+    rpc(panel,{"type":"importRuns","runs":runs})
+    rpc(panel,{"type":"budget","files":[FILE_ID],"amount":750})
+    panel.wait_for_timeout(650)
+    assert "347" in panel.locator('.total').inner_text(),panel.locator('.total').inner_text()
+    assert "347" in shadow_text(cdp)
+    def resize(w,h):
+        panel.set_viewport_size({'width':w,'height':h})
+    resize(390,760)
+    check(panel,'report-dark')
+    check(site,'dock-dark')
+    popup=context.new_page()
+    popup.set_viewport_size({'width':374,'height':600})
+    popup.goto(root+'popup.html')
+    popup.locator('#files:not(:disabled)').wait_for()
+    if not mock:  # Running popup.html as a separate tab changes the active tab.
+        popup.select_option('#files',FILE_ID)
+        popup.wait_for_function("document.querySelector('#amount').innerText.includes('347')")
+    assert popup.locator('#files').input_value()==FILE_ID
+    popup.locator('#amount').wait_for()
+    assert "347" in popup.inner_text('#amount')
+    assert popup.locator(".day-column").count()==7
+    check(popup,'popup-dark')
+    popup.keyboard.press('Tab')
+    popup.locator('#theme').click()
+    popup.locator('body.light').wait_for()
+    check(popup,'popup-light')
+    popup.locator('#theme').click()
+    popup.wait_for_function("document.querySelector('#theme').textContent==='Системная'")
+    popup.emulate_media(color_scheme='light',reduced_motion='reduce')
+    popup.locator('body.light').wait_for()
+    check(popup,'popup-system')
+    popup.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyD',key:'в',bubbles:true}))")
+    popup.locator('#dock[aria-pressed=false]').wait_for()
+    popup.keyboard.press('d')
+    popup.locator('#dock[aria-pressed=true]').wait_for()
+    panel.emulate_media(color_scheme='light',reduced_motion='reduce')
+    site.emulate_media(color_scheme='light',reduced_motion='reduce')
+    panel.locator('body.light').wait_for()
+    check(site,'dock-system')
+    for width in [320,460]:
+        resize(width,640)
+        for view in ['report','catalog','settings','data']:
+            panel.locator('[data-view='+view+']').click()
+            check(panel,view+'-'+str(width),full=True)
+    panel.locator('[data-view=settings]').click()
+    scale=panel.locator('input[name=panelScale]')
+    scale.fill('5,456789')
+    scale.press("Enter")
+    assert rpc(panel,{"type":"get"})['state']['settings']['panelScale']==5.456789
+    panel.locator('input[name=panelScale_slider]').dblclick()
+    assert rpc(panel,{"type":"get"})['state']['settings']['panelScale']==1
+    # Force the denied-clipboard path without touching the actual system clipboard.
+    panel.evaluate("Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:true})")
+    panel.get_by_role('button',name='Копировать настройки',exact=True).first.click()
+    fallback=panel.locator('dialog[open] textarea[readonly]')
+    snapshot=json.loads(fallback.input_value())
+    assert snapshot['general']['panelScale']==1 and snapshot['general']['theme']=='system'
+    assert 'runs' not in snapshot and 'position' not in snapshot['general']
+    check(panel,'copy-dialog')
+    panel.keyboard.press('Escape')
+    panel.get_by_role('button',name='Вставить / импорт',exact=True).first.click()
+    area=panel.locator('.snapshot-textarea')
+    apply=panel.get_by_role('button',name='Применить сейчас',exact=True)
+    area.fill('{"general":{"panelScale":false}}')
+    assert apply.is_disabled()
+    area.fill('{"schemaVersion":1,"product":"weavy-credits","general":{"panelScale":1.125}}')
+    assert apply.is_enabled()
+    check(panel,'import')
+    apply.click()
+    area.wait_for(state='detached')
+    assert rpc(panel,{"type":"get"})['state']['settings']['panelScale']==1.125
+    panel.locator('.color-swatch').first.click()
+    check(panel,'popover')
+    panel.keyboard.press('Escape')
+    panel.keyboard.press('Control+k')
+    check(panel,'palette')
+    panel.keyboard.press('Escape')
+    resize(320,600)
+    panel.locator('[data-view=settings]').click()
+    panel.evaluate("document.getElementById('message').click()")
+    panel.locator('input[name=fontSize]').fill('36')
+    panel.locator('input[name=fontSize]').press('Enter')
+    assert rpc(panel,{"type":"get"})['state']['settings']['fontSize']==36
+    for view in ['settings','report','catalog','data']:
+        panel.locator('[data-view='+view+']').click()
+        panel.evaluate("scrollTo({top:0,behavior:'instant'})")
+        check(panel,'large-'+view)
+    rpc(panel,{'type':'settings','settings':{'fontSize':14}})
+    unknown={**runs[0], 'fileId':'unpriced','fileName':'Без цены','runId':'gap','model':'unlisted fixture','events':[]}
+    rpc(panel,{'type':'importRuns','runs':[unknown]})
+    popup.wait_for_function("document.querySelectorAll('#files option').length>=2 && [...document.querySelectorAll('#files option')].some(o=>o.value.includes('unpriced'))")
+    popup.select_option('#files','["fixture","unpriced"]')
+    popup.wait_for_function("document.querySelector('#basis').innerText.includes('неизвестен')")
+    assert '—' in popup.inner_text('#amount') and not popup.inner_text('#currency')
+    check(popup,'unpriced')
+    site.evaluate("history.pushState(null,'','/different')")
+    site.wait_for_timeout(1200)
+    assert "347" not in shadow_text(cdp)
+    context.close()
+    print("screens",len(pixels),"pixels",sum(counts),"non-gray",sum(pixels.values()),"errors",errors)
+    assert not errors and not any(pixels.values())
+

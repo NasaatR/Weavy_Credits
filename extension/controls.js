@@ -174,6 +174,7 @@ export function sliderWithInput({
   min = -Infinity,
   max = Infinity,
   step = 1,
+  integer = false,
   unit = '',
   toDisplay = null,
   fromDisplay = null,
@@ -186,14 +187,14 @@ export function sliderWithInput({
   const hasCustomDisplay = typeof toDisplay === 'function';
   const mapToDisplay = hasCustomDisplay ? toDisplay : v => v;
   const mapFromDisplay = typeof fromDisplay === 'function' ? fromDisplay : d => d;
-  const normZero = n => (Object.is(n, -0) || Math.abs(n) < 1e-12 ? 0 : n);
+  const normZero = n => (Object.is(n, -0) ? 0 : n);
   const clampRaw = v => normZero(Math.min(max, Math.max(min, v)));
   const cleanNum = (n, prec = formatPrecision) => {
     if (!Number.isFinite(n)) return 0;
     const p = 10 ** prec;
     return normZero(Math.round(n * p) / p);
   };
-  const cleanDisplay = n => cleanNum(n, hasCustomDisplay ? formatPrecision : Math.max(formatPrecision, 4));
+  const cleanDisplay = normZero;
 
   const dispRailMin = cleanNum(mapToDisplay(railMin));
   const dispRailMax = cleanNum(mapToDisplay(railMax));
@@ -256,7 +257,10 @@ export function sliderWithInput({
   numWrap.className = 'num-unit-wrap';
 
   const numInput = document.createElement('input');
-  numInput.type = 'number';
+  // Text + inputmode keeps comma decimals and incomplete typed drafts intact
+  // on both EN and RU layouts. The rail owns keyboard stepping.
+  numInput.type = 'text';
+  numInput.autocomplete = 'off';
   numInput.id = uid + '-num';
   numInput.name = name;
   numInput.step = 'any';
@@ -277,7 +281,7 @@ export function sliderWithInput({
   row.append(rangeInput, numWrap);
   root.append(head, row);
 
-  const isAtDefault = (raw = currentRaw) => Math.abs(raw - getDefault()) < 1e-6;
+  const isAtDefault = (raw = currentRaw) => raw === getDefault();
 
   const syncRailBounds = (dispVal, shrinkIfInRange = true) => {
     const curMin = Number(rangeInput.min);
@@ -289,7 +293,7 @@ export function sliderWithInput({
     rangeInput.min = String(nextMin);
     rangeInput.max = String(nextMax);
     const rem = step > 0 ? Math.abs(((dispVal - dispRailMin) / step) - Math.round((dispVal - dispRailMin) / step)) : 0;
-    rangeInput.step = rem > 1e-4 ? 'any' : String(step);
+    rangeInput.step = rem > Number.EPSILON ? 'any' : String(step);
     const extended = dispVal < dispRailMin || dispVal > dispRailMax;
     extBadge.hidden = !extended;
     root.dataset.extended = extended ? 'true' : 'false';
@@ -376,66 +380,54 @@ export function sliderWithInput({
   numInput.addEventListener('wheel', e => {
     if (document.activeElement === numInput) e.preventDefault();
   }, { passive: false });
+  const parseDraft = () => {
+    const raw = numInput.value.trim().replace(',', '.');
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
+    const value = normZero(mapFromDisplay(Number(raw)));
+    return Number.isFinite(value) && value>=min && value<=max &&
+      (!integer || Number.isSafeInteger(value)) ? value : null;
+  };
+  const revert = () => {
+    const changed = currentRaw !== lastCommittedRaw;
+    hasPendingInput = false;
+    syncVisuals(lastCommittedRaw,{skipTextIfFocused:false});
+    if (changed) onPreview?.(currentRaw);
+  };
   numInput.addEventListener('input', () => {
     hasPendingInput = true;
-    const rawText = numInput.value.trim().replace(',', '.');
-    if (rawText === '' || rawText === '-' || rawText.endsWith('.')) return;
-    const disp = Number(rawText);
-    if (!Number.isFinite(disp)) {
-      numInput.setAttribute('aria-invalid', 'true');
-      return;
-    }
-    const raw = normZero(mapFromDisplay(disp));
-    if (raw < min || raw > max) {
-      numInput.setAttribute('aria-invalid', 'true');
+    const raw = parseDraft();
+    if (raw === null) {
+      numInput.setAttribute('aria-invalid','true');
       return;
     }
     numInput.removeAttribute('aria-invalid');
-    currentRaw = raw;
-    syncRailBounds(disp, true);
-    rangeInput.value = String(cleanDisplay(disp));
-    resetBtn.disabled = isAtDefault(currentRaw);
-    onPreview?.(currentRaw);
+    syncVisuals(raw);
+    onPreview?.(raw);
   });
 
   const commitNumeric = () => {
-    const rawText = numInput.value.trim().replace(',', '.');
-    if (rawText === '') {
-      hasPendingInput = false;
-      syncVisuals(currentRaw, { skipTextIfFocused: false, shrinkRail: true });
-      return;
-    }
-    const disp = Number(rawText);
-    if (!Number.isFinite(disp)) {
-      hasPendingInput = false;
-      syncVisuals(currentRaw, { skipTextIfFocused: false, shrinkRail: true });
-      return;
-    }
-    const clamped = clampRaw(mapFromDisplay(disp));
-    if (!hasPendingInput && Math.abs(clamped - lastCommittedRaw) < 1e-6) {
-      syncVisuals(clamped, { skipTextIfFocused: false, shrinkRail: true });
-      return;
-    }
-    hasPendingInput = false;
-    lastCommittedRaw = clamped;
-    syncVisuals(clamped, { skipTextIfFocused: false, shrinkRail: true });
-    onCommit?.(currentRaw);
+    if (!hasPendingInput && numInput.value === String(mapToDisplay(lastCommittedRaw))) return;
+    const raw = parseDraft();
+    if (raw === null) { revert(); return; }
+    hasPendingInput=false;
+    const changed=raw!==lastCommittedRaw;
+    lastCommittedRaw=raw;
+    syncVisuals(raw,{skipTextIfFocused:false});
+    if(changed)onCommit?.(raw);
   };
   numInput.addEventListener('change', commitNumeric);
   numInput.addEventListener('blur', commitNumeric);
   numInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
+    if(e.isComposing)return;
+    const key=e.code||e.key;
+    if (key==='Enter'||key==='NumpadEnter') {
       e.preventDefault();
       commitNumeric();
-    } else if (e.key === 'Escape') {
-      const currentText = String(cleanDisplay(mapToDisplay(currentRaw)));
-      if (numInput.value.trim().replace(',', '.') !== currentText || numInput.hasAttribute('aria-invalid')) {
-        e.preventDefault();
-        e.stopPropagation();
-        hasPendingInput = false;
-        syncVisuals(currentRaw, { skipTextIfFocused: false, shrinkRail: true });
-        numInput.select?.();
-      }
+    } else if (key==='Escape' && (hasPendingInput||numInput.hasAttribute('aria-invalid'))) {
+      e.preventDefault();
+      e.stopPropagation();
+      revert();
+      numInput.select?.();
     }
   });
 
@@ -598,7 +590,6 @@ export function switchControl({ name, label, checked, hint = '', onChange }) {
 }
 
 const NEUTRAL_SWATCHES = ['#0f0f0f', '#141414', '#1e1e1e', '#2b2b2b', '#404040', '#737373', '#a3a3a3', '#d4d4d4', '#f4f4f4', '#ffffff'];
-const ACCENT_SWATCHES = ['#4ade80', '#60a5fa', '#fbbf24', '#f87171', '#a78bfa'];
 
 /**
  * Compact color control: clickable swatch + editable HEX/RGB/HSL/OKLCH input + reset button,
@@ -617,12 +608,11 @@ export function colorControl({
   onReset
 }) {
   const uid = 'color-' + (++nextControlId);
-  let currentHex = APPEARANCE.parseColor(value) || getDefault();
+  let currentHex = APPEARANCE.neutral(value) || getDefault();
   let lastCommittedHex = currentHex.toLowerCase();
   let hasPendingColorText = false;
   let format = 'hex';
   let open = false;
-  let baselineHex = currentHex;
   let listening = false;
   let moveFrame = null;
 
@@ -707,12 +697,12 @@ export function colorControl({
 
   const swatchesTitle = document.createElement('span');
   swatchesTitle.className = 'color-pop-label';
-  swatchesTitle.textContent = 'Монохром (R=G=B) и акценты';
+  swatchesTitle.textContent = 'Оттенки серого · R=G=B';
 
   const swatchGrid = document.createElement('div');
   swatchGrid.className = 'swatch-grid';
   const swatchChips = [];
-  for (const hex of [...NEUTRAL_SWATCHES, ...ACCENT_SWATCHES]) {
+  for (const hex of NEUTRAL_SWATCHES) {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'swatch-chip';
@@ -755,7 +745,7 @@ export function colorControl({
     s.min = '0';
     s.max = String(maxVal);
     s.step = '1';
-    s.title = 'Двойной клик — вернуть к цвету при открытии';
+    s.title = 'Двойной клик — сбросить яркость по умолчанию';
     s.setAttribute('aria-label', `${label}: ${axisLabel}`);
     const out = document.createElement('span');
     out.className = 'color-hsl-val';
@@ -770,22 +760,18 @@ export function colorControl({
       applyHex(APPEARANCE.hslToHex(next.h, next.s, next.l), false);
     });
     s.addEventListener('change', () => {
+      lastCommittedHex=currentHex.toLowerCase();
       onCommit?.(currentHex);
     });
     s.addEventListener('dblclick', e => {
       e.preventDefault();
-      const baseHsl = APPEARANCE.hexToHsl(baselineHex);
-      const curHsl = APPEARANCE.hexToHsl(currentHex);
-      const next = setter(curHsl, getter(baseHsl));
-      applyHex(APPEARANCE.hslToHex(next.h, next.s, next.l), true);
+      applyHex(getDefault(),true);
     });
     r.append(l, s, out);
     hslSliders.append(r);
     return sync;
   };
 
-  const syncH = mkHslRow('Тон', 360, '°', c => c.h, (c, v) => ({ ...c, h: v }));
-  const syncS = mkHslRow('Насыщ.', 100, '%', c => c.s, (c, v) => ({ ...c, s: v }));
   const syncL = mkHslRow('Ярк.', 100, '%', c => c.l, (c, v) => ({ ...c, l: v }));
 
   const metaCue = document.createElement('div');
@@ -840,14 +826,12 @@ export function colorControl({
     for (const chip of swatchGrid.children) {
       chip.classList.toggle('is-selected', chip.dataset.hex === currentHex.toLowerCase());
     }
-    syncH();
-    syncS();
     syncL();
     syncMetaCue();
   };
 
   const applyHex = (hex, commit = false) => {
-    const parsed = APPEARANCE.parseColor(hex);
+    const parsed = APPEARANCE.neutral(hex);
     if (!parsed) return;
     currentHex = parsed;
     if (commit) {
@@ -956,7 +940,6 @@ export function colorControl({
     if (open) { closePopover(true); return; }
     if (activeColorClose && activeColorClose !== closeThis) activeColorClose();
     activeColorClose = closeThis;
-    baselineHex = currentHex;
     open = true;
     popover.hidden = false;
     swatchBtn.setAttribute('aria-expanded', 'true');
@@ -980,7 +963,7 @@ export function colorControl({
 
   textInput.addEventListener('input', () => {
     hasPendingColorText = true;
-    const parsed = APPEARANCE.parseColor(textInput.value);
+    const parsed = APPEARANCE.neutral(textInput.value);
     if (!parsed) {
       if (textInput.value.trim()) textInput.setAttribute('aria-invalid', 'true');
       return;
@@ -992,13 +975,15 @@ export function colorControl({
   });
 
   const commitText = () => {
-    const parsed = APPEARANCE.parseColor(textInput.value);
+    const parsed = APPEARANCE.neutral(textInput.value);
     if (!parsed) {
       hasPendingColorText = false;
+      currentHex = lastCommittedHex;
       syncUi({ skipTextIfFocused: false });
+      onPreview?.(currentHex);
       return;
     }
-    if (!hasPendingColorText && parsed.toLowerCase() === lastCommittedHex) {
+    if (!hasPendingColorText && (textInput.value===APPEARANCE.formatColor(currentHex,format) || parsed.toLowerCase() === lastCommittedHex)) {
       syncUi({ skipTextIfFocused: false });
       return;
     }
@@ -1012,10 +997,12 @@ export function colorControl({
       commitText();
     } else if (e.key === 'Escape') {
       const expected = APPEARANCE.formatColor(currentHex, format);
-      if (textInput.value !== expected || textInput.hasAttribute('aria-invalid')) {
+      if (hasPendingColorText || textInput.value !== expected || textInput.hasAttribute('aria-invalid')) {
         e.preventDefault();
         e.stopPropagation();
         hasPendingColorText = false;
+        currentHex=lastCommittedHex;
+        onPreview?.(currentHex);
         syncUi({ skipTextIfFocused: false });
         textInput.select?.();
       }
@@ -1023,7 +1010,7 @@ export function colorControl({
   });
 
   resetBtn.addEventListener('click', () => {
-    const def = getDefault();
+    const def = APPEARANCE.neutral(getDefault());
     hasPendingColorText = false;
     currentHex = def;
     lastCommittedHex = def.toLowerCase();
@@ -1042,7 +1029,7 @@ export function colorControl({
     resetButton: resetBtn,
     getValue: () => currentHex,
     setValue: (v, opts) => {
-      currentHex = APPEARANCE.parseColor(v) || getDefault();
+      currentHex = APPEARANCE.neutral(v) || getDefault();
       if (!hasPendingColorText) lastCommittedHex = currentHex.toLowerCase();
       syncUi(opts);
     },

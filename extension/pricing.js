@@ -45,7 +45,7 @@ export function historicalModel(value) {
 }
 export function historicalParams(value) {
  const result={};
- const aliases={numimages:'count',numoutputs:'count',outputcount:'count',imagesize:'resolution',videosize:'resolution',outputsize:'resolution',outputresolution:'resolution',generateaudio:'audio',enableaudio:'audio',durationseconds:'duration',durationmilliseconds:'duration',inputcount:'inputCount',inputtokens:'inputTokens',outputtokens:'outputTokens',prompttokens:'inputTokens',completiontokens:'outputTokens',prompttokencount:'inputTokens',candidatestokencount:'outputTokens',speed:'mode',tier:'mode',variant:'mode'};
+ const aliases={numimages:'count',numoutputs:'count',outputcount:'count',imagesize:'resolution',videosize:'resolution',outputsize:'resolution',outputresolution:'resolution',generateaudio:'audio',enableaudio:'audio',durationseconds:'duration',durationmilliseconds:'duration',durationms:'duration',inputcount:'inputCount',inputtokens:'inputTokens',outputtokens:'outputTokens',prompttokens:'inputTokens',completiontokens:'outputTokens',prompttokencount:'inputTokens',candidatestokencount:'outputTokens',speed:'mode',tier:'mode',variant:'mode'};
  const allowed=new Set(['duration','seconds','resolution','quality','count','audio','width','height','fps','steps','mode','inputCount','inputTokens','outputTokens']);
  const unwrap=(v,depth=0)=>depth<4&&v&&typeof v==='object'&&!Array.isArray(v)&&('value' in v||v.data?.value!==undefined)?unwrap(v.data?.value??v.value,depth+1):v;
  const set=(name,value)=>{
@@ -57,12 +57,22 @@ export function historicalParams(value) {
   if(typeof v==='string'){
    if(v.length>80||/https?:|data:/i.test(v))return;v=v.trim();if(!v)return;
    if(/^(duration|seconds|count|width|height|fps|steps|inputCount|inputTokens|outputTokens)$/.test(k)){
-    const m=v.match(/^(\d+(?:[.,]\d+)?)\s*(?:s|secs?|seconds)?$/i);if(!m)return;v=Number(m[1].replace(',','.'));
+    const duration=k==='duration'||k==='seconds';
+    const m=v.match(/^(\d+(?:[.,]\d+)?)\s*(ms|milliseconds?|мс|s|secs?|seconds?|с)?$/iu);
+    if(!m||m[2]&&!duration)return;
+    const fieldMs=['durationms','durationmilliseconds'].includes(normalized);
+    const valueMs=/^(?:ms|milliseconds?|мс)$/iu.test(m[2]||'');
+    if(fieldMs&&m[2]&&!valueMs)return;
+    v=Number(m[1].replace(',','.'));
+    if(valueMs&&!fieldMs)v/=1000;
    }else if(k==='audio'){
     if(/^(true|yes|on|enabled|1)$/i.test(v))v=true;else if(/^(false|no|off|disabled|0)$/i.test(v))v=false;else return;
    }
   }
-  if(normalized==='durationmilliseconds'&&typeof v==='number')v/=1000;
+  if(['durationms','durationmilliseconds'].includes(normalized)&&typeof v==='number')v/=1000;
+  if(typeof v==='boolean'&&k!=='audio')return;
+  if(['inputTokens','outputTokens','inputCount','count','steps','width','height'].includes(k)&&!Number.isSafeInteger(v))return;
+  if(['duration','seconds','width','height','fps'].includes(k)&&v===0)return;
   if(typeof v==='number'&&(!Number.isFinite(v)||v<0))return;
   if(k!=='count'&&result[k]!==undefined&&!sameParameter(result[k],v))result.pricingConflict=true;
   else result[k]=v;
@@ -98,16 +108,19 @@ export function estimateHistory(run,mappings={}) {
  const info = resolvePriceModel(model);
  if (!info?.entry) return null;
  const count = run.resultCount;
- if (!Number.isInteger(count) || count <= 0) return null;
+ if (!Number.isSafeInteger(count) || count <= 0) return null;
  const outputs = run.native?.outputs || [];
  // A result already represents one output; num_images must not multiply it again.
- const samples = outputs.length === count ? outputs.map(o=>({...run.parameters,...o.parameters,count:1})) : [ {...run.parameters,count:1} ];
+ // Preserve each available output's parameters during paginated loads.
+ const missing = count - outputs.length;
+ if(missing<0)return null;
+ const samples = outputs.map(o=>({...run.parameters,...o.parameters,count:1}));
+ if(missing)samples.push({...run.parameters,count:1});
  if(samples.some(p=>unsupportedResolution(info.entry,p)||unsupportedDuration(info.entry,p)||conflictingMode(info.entry,p)||p.duration!==undefined&&p.seconds!==undefined&&p.duration!==p.seconds))return null;
  const estimates = samples.map(p => cachedUnitPrice(info,p));
  if (estimates.some(e=>!Number.isFinite(e.min)||!Number.isFinite(e.max))) return null;
- const multiplier = samples.length === count ? 1 : count;
- const min = estimates.reduce((s,e)=>s+e.min,0)*multiplier;
- const max = estimates.reduce((s,e)=>s+e.max,0)*multiplier;
+ const total = field => estimates.reduce((s,e,i)=>s+e[field]*(i===outputs.length?missing:1),0);
+ const min=total('min'),max=total('max');
  if(!Number.isFinite(min)||!Number.isFinite(max))return null;
  const source = estimates.some(e=>e.ruleSource)?[...new Set(estimates.map(e=>e.ruleSource).filter(Boolean))].join('; '):(info.entry?.provenance?.startsWith('official-help')?'Справка Weavy, проверено '+info.entry.checkedAt: 'Неперепроверенный тариф из предоставленного каталога')+' · '+(info.entry?.source||'');
  const reason = (run.model ? '' : 'Модель взята из сохранённой ноды; историческая модель не подтверждена. ')

@@ -1,0 +1,25 @@
+:host{all:initial}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+.dock{
+  position:fixed;z-index:2147483646;font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;user-select:none;touch-action:none;transform-origin:top left;
+  overflow:auto;scrollbar-width:thin;white-space:nowrap;max-width:calc(100vw - 8px);
+  scrollbar-color:var(--wcr-on-bg) var(--wcr-bg);
+}
+.dock .dock-handle{display:grid;place-items:center;min-height:26px;min-width:16px;flex-shrink:0;outline-offset:0}
+.dock .dock-handle:focus-visible{outline:2px solid currentColor;opacity:1;border-radius:4px}
+.dock .stack{display:flex;flex-direction:column;align-items:flex-start;gap:1px}
+.dock .money-line{display:flex;gap:8px;align-items:center}
+.dock .value{color:inherit;letter-spacing:-.25px}
+.dock .muted{opacity:.79}
+.dock .pace-line{opacity:.75;font-size:11.5px;font-variant-numeric:tabular-nums}
+.dock .budget-flag{font-size:11px;font-weight:630;line-height:1.55;border:1px solid currentColor;border-radius:5px;padding:1px 5px}
+.dock .budget-flag[data-level=over]{background:var(--wcr-on-bg);color:var(--wcr-bg)}
+.dock svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.highlight{position:fixed;border:2.5px solid var(--accent,#fff);border-radius:12px;pointer-events:none;z-index:2147483645;box-shadow:0 0 0 4px #0006,0 0 20px #0005}
+.notice{position:fixed;bottom:22px;left:22px;max-width:min(440px,100vw - 44px);overflow-wrap:anywhere;background:var(--wcr-bg,#1e1e1e);color:var(--wcr-on-bg,#fafafa);border:1px solid currentColor;padding:12px 15px;border-radius:11px;box-shadow:0 12px 32px #0006;z-index:2147483647;font:14px/1.5 system-ui,sans-serif}
+@keyframes pulse{50%{opacity:.56}}
+@keyframes appear{from{opacity:0;transform:translateY(4px)}}
+@media (prefers-reduced-motion:no-preference){.highlight{animation:pulse 1.5s ease-in-out infinite}.notice{animation:appear .18s ease-out}}
+@media (forced-colors:active){.notice{border:1px solid CanvasText}.highlight{outline:2px solid Highlight}}

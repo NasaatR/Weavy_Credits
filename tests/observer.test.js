@@ -42,3 +42,78 @@ test('a single oversized run survives multiple fragments, including fragments in
  assert.equal(Object.values(state.runs)[0].native.outputs.length,10000);
  assert.equal(summarize(Object.values(state.runs)).estimate,80000);
 });
+
+test('long configured histories keep the 1001st and final adapter receipt and fit bridge limits',async()=>{
+ const items=Array.from({length:1357},(_,i)=>({w:'w',f:'f',r:'r'+i,tx:'t'+i,amount:'1,25'}));
+ const h=harness({items});
+ h.config([{id:'import',origin:'https://app.weavy.ai',evidence:'fixture',itemsPath:'items.*',enabled:true,
+  fields:{workspaceId:'w',fileId:'f',runId:'r',debitId:'tx',debitCredits:'amount'}}]);
+ h.win.fetch('/fixture');
+ for(let i=0;i<60&&!h.messages.some(x=>x.runs?.length);i++)await settle();
+ const chunks=h.messages.filter(m=>m.runs?.length),rows=chunks.flatMap(m=>m.runs);
+ assert.ok(chunks.length>1&&chunks.every(m=>JSON.stringify(m).length<700000));
+ assert.equal(rows.length,1357);assert.equal(rows.at(-1).events[0].id,'t1356');
+ assert.equal(rows[1000].events[0].credits,1.25);
+});
+
+function rawObserver(){
+ const messages=[],events={},where={origin:'https://app.weavy.ai',href:'https://app.weavy.ai/first'};
+ const body={id:'first',workspaceId:'w',name:'Example',nodes:[],edges:[]};
+ const rejected=new Response(JSON.stringify(body),{status:403,headers:{'content-type':'application/json'}});
+ Object.defineProperty(rejected,'url',{value:'https://app.weavy.ai/fixture'});
+ class XHR extends EventTarget {
+  open(){this.responseURL='https://app.weavy.ai/fixture';}
+  send(){}
+  getResponseHeader(key){return key==='content-type'?'application/json':null;}
+  load(status=200){this.status=status;this.responseType='json';this.response=body;this.dispatchEvent(new Event('load'));}
+ }
+ const original={fetch:()=>Promise.resolve(rejected),open:XHR.prototype.open,send:XHR.prototype.send};
+ const win={fetch:original.fetch,postMessage:v=>messages.push(v),
+  addEventListener:(name,f)=>events[name]=f,removeEventListener:name=>delete events[name]};
+ const ctx=vm.createContext({window:win,location:where,XMLHttpRequest:XHR,URL,TextDecoder,Uint8Array,console});
+ vm.runInContext(source,ctx);
+ const configure=()=>events.message({source:win,origin:where.origin,data:{channel:'weavy-credits-config-v1',profiles:[]}});
+ return {original,where,win,XHR,messages,events,configure};
+}
+test('reused XHR after aborted sends emits one projection and keeps its original page URL',()=>{
+ const h=rawObserver(),x=new h.XHR();h.configure();
+ for(let i=0;i<5;i++){x.open('GET','/fixture');x.send();x.dispatchEvent(new Event('abort'));}
+ x.open('GET','/fixture');x.send();h.where.href='https://app.weavy.ai/second';x.load();
+ const found=h.messages.filter(m=>m.native?.files?.length);
+ assert.equal(found.length,1);assert.equal(found[0].pageUrl,'https://app.weavy.ai/first');
+});
+test('failed HTTP JSON responses cannot supply history via fetch or XHR',async()=>{
+ const h=rawObserver();h.configure();
+ const x=new h.XHR();x.open('GET','/fixture');x.send();x.load(403);
+ const r=await h.win.fetch('/fixture');assert.equal(r.status,403);
+ await settle();assert.ok(!h.messages.some(m=>m.native||m.transport==='fetch'||m.transport==='xhr'));
+});
+test('BFCache leaves hooks intact, real disposal restores them without removing a later wrapper',()=>{
+ const h=rawObserver();
+ h.events.pagehide({persisted:true});assert.notEqual(h.win.fetch,h.original.fetch);
+ const next=()=>{};h.win.fetch=next;
+ h.events.pagehide({persisted:false});assert.equal(h.win.fetch,next);
+ assert.equal(h.XHR.prototype.open,h.original.open);assert.equal(h.XHR.prototype.send,h.original.send);
+ assert.ok(!h.events.message);
+});
+test('early XHR buffers a detached response and preserves request context across SPA route changes',()=>{
+ const h=rawObserver(),x=new h.XHR();x.open('GET','/fixture');x.send();x.load();
+ x.response.id='mutated';h.where.href='https://app.weavy.ai/another';h.configure();
+ const message=h.messages.find(m=>m.native?.files?.length);
+ assert.equal(message.native.files[0].fileId,'first');assert.equal(message.pageUrl,'https://app.weavy.ai/first');
+});
+test('anonymous outputs survive fragments and mixed ID polls without multiplying or losing rows',async()=>{
+ const result=Array.from({length:6300},(_,i)=>i%100?{width:1280}:{id:'id'+i,width:1024});
+ const h=harness({recipeId:'f',recipeRuns:[{id:'p',nodeRuns:[{id:'r',nodeId:'n',status:'completed',result}]}]});
+ h.config([]);h.win.fetch('/fixture');
+ for(let i=0;i<60&&!h.messages.some(m=>m.transport==='fetch'&&m.shape);i++)await settle();
+ const chunks=h.messages.filter(m=>m.native?.runs);
+ assert.ok(chunks.flatMap(c=>c.native.runs).length>1);
+ const state=initial();ingestNative(state,{files:[{fileId:'f',workspaceId:'w'}]});
+ for(let poll=0;poll<2;poll++){
+  for(const msg of chunks)ingestNative(state,JSON.parse(JSON.stringify(msg.native)));
+  const outputs=Object.values(state.runs)[0].native.outputs;
+  assert.equal(outputs.length,result.length);
+  assert.equal(outputs.filter(o=>o.id).length,63);
+ }
+});

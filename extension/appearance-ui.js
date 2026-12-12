@@ -1,9 +1,10 @@
+import {dockIcon} from './dock-icon.js';
 import {APPEARANCE} from './appearance.js';
 import {sliderWithInput, segmentedControl, switchControl, colorControl} from './controls.js';
 import {copySettingsControl, openSettingsSnapshotDialog, promoteToUserDefaults} from './settings-snapshot.js';
 
 export function applyPageAppearance(settings) {
-  const a = APPEARANCE.normalize(settings.appearance);
+  const a = APPEARANCE.effective(settings);
   const root = document.documentElement;
   const fg = APPEARANCE.foreground(a.settingsPanelColor);
   const bgFg = APPEARANCE.foreground(a.settingsBgColor);
@@ -34,7 +35,7 @@ export function applyPageAppearance(settings) {
 
 export function appearanceSections(
   settings,
-  { el, btn, actions, save, saveSettings, download, onRefresh, registerFlush }
+  { el, btn, actions, save, saveSettings, download, onRefresh, registerFlush, onDraft }
 ) {
   let value = APPEARANCE.snapshot(settings.appearance);
   let savedValue = APPEARANCE.snapshot(settings.appearance);
@@ -55,11 +56,11 @@ export function appearanceSections(
     'div',
     { id: 'dock-preview-box' },
     el('span', { class: 'value' }, '≈ 124 кр.'),
-    ...['📊', '⚙️'].map((s, i) =>
+    ...['report', 'settings'].map((s, i) =>
       el(
         'button',
         { type: 'button', 'data-wcr-role': i === 0 ? 'primary' : 'action', 'aria-label': ['Отчёт', 'Настройки'][i] },
-        el('span', { class: 'wcr-glyph' }, s)
+        dockIcon(s)
       )
     )
   );
@@ -78,7 +79,7 @@ export function appearanceSections(
       return APPEARANCE.themeDefaults(currentTheme())[key];
     }
     if (key === 'settingsBgColor' || key === 'settingsPanelColor') {
-      return APPEARANCE.themeDefaults(settings.theme === 'light' ? 'light' : 'dark')[key];
+      return APPEARANCE.themeDefaults(APPEARANCE.resolveTheme(settings.theme))[key];
     }
     return APPEARANCE.defaults[key];
   };
@@ -147,7 +148,8 @@ export function appearanceSections(
   };
 
   const paint = () => {
-    APPEARANCE.apply(preview, value);
+    onDraft?.(value);
+    APPEARANCE.apply(preview, APPEARANCE.effective({...settings,appearance:value}));
     applyPageAppearance({ ...settings, appearance: value });
     for (const [k, ctrl] of controls) {
       ctrl.setValue?.(value[k], { skipTextIfFocused: true });
@@ -189,6 +191,7 @@ export function appearanceSections(
   };
 
   const previewChange = (key, v) => {
+    saveSeq++;
     value = APPEARANCE.snapshot({ ...value, [key]: v });
     paint();
     if (APPEARANCE.equal(value, savedValue) && !busy) {
@@ -282,7 +285,7 @@ export function appearanceSections(
     for (const k of subset) {
       if (useFactory) {
         next[k] = ['settingsBgColor', 'settingsPanelColor', 'settingsAccentColor'].includes(k)
-          ? APPEARANCE.themeDefaults(settings.theme === 'light' ? 'light' : 'dark')[k]
+          ? APPEARANCE.themeDefaults(APPEARANCE.resolveTheme(settings.theme))[k]
           : APPEARANCE.defaults[k];
       } else {
         next[k] = getDefaultFor(k);
@@ -356,7 +359,7 @@ export function appearanceSections(
   const dock = el(
     'section',
     { class: 'card section', id: 'dock-appearance' },
-    el('h2', {}, '🎨 Оформление панели'),
+    el('h2', {}, 'Оформление панели'),
     el('p', { class: 'small muted' }, 'Внешний вид плавающей панели внутри Weavy. Двойной клик по ползунку сбрасывает к стандарту; числовое поле принимает точные значения вне шкалы.'),
     el('div', { class: 'preset-toolbar' }, presetWrap),
     actions(
@@ -384,13 +387,13 @@ export function appearanceSections(
     el(
       'details',
       {},
-      el('summary', {}, '🌘 Тень и обводка'),
+      el('summary', {}, 'Тень и обводка'),
       el(
         'div',
         { class: 'appearance-grid' },
         slider('dockShadow', 'Сила тени', '%', 1, {
-          toDisplay: v => Math.round(v / 48 * 100),
-          fromDisplay: d => +(d * 48 / 100).toFixed(2),
+          toDisplay: v => +(v / 48 * 100).toPrecision(15),
+          fromDisplay: d => d * 48 / 100,
           formatPrecision: 0
         }),
         slider('dockShadowSoftness', 'Мягкость тени', 'px', 1),
@@ -416,14 +419,16 @@ export function appearanceSections(
   const page = el(
     'section',
     { class: 'card section', id: 'page-appearance' },
-    el('h2', {}, '🖥️ Оформление страницы'),
-    el('p', { class: 'small muted' }, 'Нейтральные R=G=B поверхности и акцент страницы настроек и отчёта.'),
+    el('h2', {}, 'Оформление страницы'),
+    el('p', { class: 'small muted' }, settings.theme==='system'
+      ?'Системная тема подбирает оттенки автоматически. Для ручной настройки выберите светлую или тёмную тему.'
+      :'Цвета страницы и отчёта сохраняются в оттенках серого.'),
     el(
       'div',
       { class: 'appearance-grid' },
-      color('settingsBgColor', 'Фон страницы', { preferNeutral: true }),
+      ...(settings.theme==='system'?[]:[color('settingsBgColor', 'Фон страницы', { preferNeutral: true }),
       color('settingsPanelColor', 'Карточки и верхняя панель', { preferNeutral: true, contrastAgainst: () => APPEARANCE.foreground(value.settingsPanelColor) }),
-      color('settingsAccentColor', 'Акцент элементов', { preferNeutral: true, contrastAgainst: () => value.settingsPanelColor }),
+      color('settingsAccentColor', 'Акцент элементов', { preferNeutral: true, contrastAgainst: () => value.settingsPanelColor })]),
       slider('settingsPatternSpacing', 'Шаг точек фона', 'px', 1),
       slider('settingsPatternOpacity', 'Контраст точек', '%', 1)
     ),

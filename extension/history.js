@@ -1,7 +1,7 @@
 import {historicalModel,historicalParams,sameModel,sameParameter} from './pricing.js';
-import {key,text,iso,params,number,addRuns,runKey} from './core.js';
+import {key,text,iso,params,number,addRuns,runKey,mergeRun,modelAssignmentKey} from './core.js';
 
-const historyId=v=>typeof v==='string'&&v.length>0&&v.length<=300&&!['__proto__','constructor','prototype'].includes(v)?v:null;
+const historyId=v=>typeof v==='string'&&v.trim().length>0&&v.length<=300&&!['__proto__','constructor','prototype'].includes(v)?v:null;
 const ordinal=v=>typeof v==='number'&&Number.isInteger(v)&&v>=0?String(v):typeof v==='string'&&/^\d{1,10}$/.test(v)?v:null;
 export function outputMeta(v) {
  return {id:historyId(v?.id)||historyId(v?.kind?.id)||historyId(v?.publicId)||historyId(v?.kind?.publicId),batchId:historyId(v?.batchId),order:ordinal(v?.order),secondaryOrder:ordinal(v?.secondaryOrder),model:historicalModel(v),parameters:historicalParams({...v?.kind,...v})};
@@ -57,6 +57,15 @@ export function cleanSaved(v) {
   model:text(v.model)||null,estimateModel:text(v.estimateModel)||null,parameters:params(v.parameters),
   createdAt:iso(v.createdAt),updatedAt:iso(v.updatedAt),status:text(v.status,40)||'completed',refundedAt:iso(v.refundedAt)};
 }
+// Rekey an existing per-generation correction without changing its scope.
+function carryAssignment(s, previous, target) {
+ if(!previous||!target)return;
+ const from=modelAssignmentKey(previous),to=modelAssignmentKey(target);
+ for(const owner of [s,...(s.undo||[]),...(s.redo||[])]){
+  const map=owner.modelAssignments;
+  if(map?.[from]&&!map[to])map[to]=map[from];
+ }
+}
 export function ingestSaved(s,values,observedAt) {
  s.native.saved??={};
  const affected=new Set();if(!values.length)return affected;
@@ -71,12 +80,17 @@ export function ingestSaved(s,values,observedAt) {
   const prior=compatible?previous:old;
   const parameters=mergeHistoryParams(prior?.parameters,v.parameters);
   if(prior?.model&&v.model&&!sameModel(prior.model,v.model))parameters.pricingConflict=true;
-  const merged=cleanSaved({...prior,...v,output:{...v.output,id:v.output.id||prior?.output.id,parameters},estimateModel:prior?.estimateModel||v.estimateModel,model:prior?.model||v.model||null,createdAt:prior?.createdAt||v.createdAt,updatedAt:iso(observedAt)||v.updatedAt,refundedAt:v.refundedAt||prior?.refundedAt||null,parameters});
+  const merged=cleanSaved({...prior,...v,output:{...v.output,id:v.output.id||prior?.output.id,order:v.output.order??prior?.output.order,secondaryOrder:v.output.secondaryOrder??prior?.output.secondaryOrder,parameters},estimateModel:prior?.estimateModel||v.estimateModel,model:prior?.model||v.model||null,createdAt:prior?.createdAt||v.createdAt,updatedAt:iso(observedAt)||v.updatedAt,refundedAt:v.refundedAt||prior?.refundedAt||null,parameters});
   const storageKey=key(merged.workspaceId,merged.savedId);
   if(prior&&prior.savedId!==merged.savedId){
    delete s.native.saved[key(prior.workspaceId,prior.savedId)];
    const oldKey=runKey({workspaceId:prior.workspaceId,runId:'saved:'+prior.savedId});
-   if(s.runs[oldKey]){const previousRun=s.runs[oldKey];delete s.runs[oldKey];previousRun.runId='saved:'+merged.savedId;s.runs[runKey(previousRun)]=previousRun;}
+   if(s.runs[oldKey]){
+    const target={...s.runs[oldKey],runId:'saved:'+merged.savedId};
+    carryAssignment(s,s.runs[oldKey],target);
+    delete s.runs[oldKey];
+    s.runs[runKey(target)]=mergeRun(s.runs[runKey(target)],target);
+   }
   }
   s.native.saved[storageKey]=merged;if(slot)slots.set(slot,storageKey);affected.add(key(merged.workspaceId,merged.recipeId,merged.nodeId,merged.batchId));
  }
@@ -95,7 +109,8 @@ export function reconcileSaved(s,affected=null) {
  for(const [group,items] of groups){const runs=byBatch.get(group)||[];
   for(const row of items){
    const runId='saved:'+row.savedId;
-   const candidates=(row.output.id?byOutput.get(key(row.workspaceId,row.recipeId,row.nodeId,row.output.id))||[]:runs)
+   const byId=row.output.id?byOutput.get(key(row.workspaceId,row.recipeId,row.nodeId,row.output.id)):null;
+   const candidates=(byId||runs)
     .filter(r=>(!r.native.batchId||r.native.batchId===row.batchId)&&(r.native.outputs||[]).some(o=>sameOutput(o,row.output)));
    const covered=candidates.length===1?candidates[0]
     :candidates.length===0&&runs.length===1&&(number(runs[0].resultCount)??0)===items.length&&!(runs[0].native.outputs||[]).some(o=>o.id)&&items.every(i=>!i.output.id)&&['completed','succeeded','success'].includes(runs[0].status.toLowerCase())?runs[0]:null;
@@ -109,7 +124,23 @@ export function reconcileSaved(s,affected=null) {
     if(output){output.parameters=mergeHistoryParams(output.parameters,row.parameters);output.model ||= row.model;}
     if(covered.resultCount===1)covered.parameters=mergeHistoryParams(covered.parameters,row.parameters);
     const storedKey=runKey({workspaceId:row.workspaceId,runId});
-    if(!s.runs[storedKey]?.events.length)delete s.runs[storedKey];
+    const previous=s.runs[storedKey];
+    if(previous){
+     // A saved output with a receipt already covers the same single run.
+     // Keep every original transaction ID so replays stay idempotent.
+     if(covered.resultCount===1){
+      carryAssignment(s,previous,covered);
+      if(previous.events.length){
+       const joined=mergeRun(covered,{...covered,events:previous.events,eventConflict:previous.eventConflict});
+       covered.events=joined.events;covered.eventConflict=joined.eventConflict;
+      }
+     }else if(previous.events.length||s.modelAssignments?.[modelAssignmentKey(previous)]){
+      // A single output correction cannot be spread across a whole batch.
+      covered.snapshotConflict=true;
+      continue;
+     }
+     delete s.runs[storedKey];
+    }
     continue;
    }
    const f=s.files[key(row.workspaceId,row.recipeId)],meta=s.native.nodes[key(row.workspaceId,row.recipeId,row.nodeId)];

@@ -141,3 +141,40 @@ test('route and capture reject trusted senders without a Weavy tab cleanly',asyn
  assert.match((await send({type:'route',url:'https://app.weavy.ai/open-a',title:'A'},ui)).error,/вкладка/i);
  assert.match((await send({type:'capture',runs:[]},ui)).error,/вкладка/i);
 });
+
+test('popup and options running in an extension tab are trusted only on exact UI paths',async()=>{
+ const ownTab={...ui,tab:{id:99},url:ui.url+'?view=settings'};
+ assert.ok((await send({type:'get'},ownTab)).state);
+ const toolbar={...ui,url:'chrome-extension://unit-extension/popup.html'};
+ const res=await send({type:'quick',url:'https://app.weavy.ai/unknown'},toolbar);
+ assert.equal(res.fk,null);assert.equal(res.total,null);assert.equal(res.files.length>0,true);
+ for(const url of [ui.url+'.evil','chrome-extension://unit-extension/content.js','chrome-extension://other/panel.html'])
+  assert.ok((await send({type:'get'},{...ownTab,url})).error);
+ assert.ok((await send({type:'quick'},page(11))).error);
+});
+test('compact routes keep full ledger and backups out of the content-script reply',async()=>{
+ const hello=await send({type:'hello',compact:true},page(11));
+ assert.deepEqual(Object.keys(hello).sort(),['profiles','settings']);
+ const res=await send({type:'route',compact:true,url:'https://app.weavy.ai/open-a'},page(11));
+ assert.ok(res.summary.pace);assert.ok(!('rows' in res.summary.sum));
+ assert.ok(!('summary' in session['tab:11']));
+});
+test('invalid budgets leave the previous limit intact, zero is real and null removes',async()=>{
+ const files=[fileKey(r())],index=JSON.stringify(files);
+ await send({type:'budget',files,amount:0});
+ assert.ok((await send({type:'budget',files,amount:-3})).error);
+ assert.equal((await send({type:'get'})).state.budgets[index],0);
+ await send({type:'budget',files,amount:null});
+ assert.ok(!Object.hasOwn((await send({type:'get'})).state.budgets,index));
+});
+test('page adapter receipts must match configured debit and refund field pairs',async()=>{
+ const profile={id:'minimal',enabled:true,origin:'https://app.weavy.ai',evidence:'fixture',
+  fields:{workspaceId:'w',fileId:'f',runId:'r',debitId:'tx',debitCredits:'q'}};
+ assert.ok((await send({type:'profile',profile})).ok);
+ const receive=events=>send({type:'capture',transport:'fetch',profileId:'minimal',endpoint:{origin:profile.origin},
+  runs:[r({runId:'check-fields',events})]},page(11));
+ const debit={kind:'debit',id:'tx-test',credits:17};
+ assert.match((await receive([{...debit,kind:'refund'}])).error,/адаптера/);
+ assert.match((await receive([debit,{...debit,id:'another'}])).error,/адаптера/);
+ assert.equal((await receive([debit])).count,1);
+});

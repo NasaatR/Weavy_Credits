@@ -58,15 +58,15 @@ export function buildSettingsSnapshot(settings = {}, { scope = 'all', status = '
       if (['autoFollow', 'dock', 'showCredits', 'showUsd', 'showRub', 'showPreview'].includes(k)) {
         general[k] = typeof settings[k] === 'boolean' ? settings[k] : DEFAULTS[k];
       } else if (k === 'theme') {
-        general[k] = settings[k] === 'light' ? 'light' : 'dark';
+        general[k] = ['light','system'].includes(settings[k]) ? settings[k] : 'dark';
       } else if (k === 'title') {
         general[k] = text(settings[k], 48) || DEFAULTS.title;
       } else if (k === 'fontSize') {
         const n = number(settings[k]);
-        general[k] = n !== null ? Math.max(8, Math.min(72, n)) : DEFAULTS.fontSize;
+        general[k] = n !== null ? Math.max(8, n) : DEFAULTS.fontSize;
       } else if (k === 'panelScale') {
         const n = number(settings[k]);
-        general[k] = n !== null ? Math.max(0.25, Math.min(4, n)) : DEFAULTS.panelScale;
+        general[k] = n !== null ? Math.max(0.25, n) : DEFAULTS.panelScale;
       } else if (k === 'budgetAlertPercent') {
         const n = number(settings[k]);
         general[k] = n !== null ? Math.max(1, Math.min(100, n)) : DEFAULTS.budgetAlertPercent;
@@ -136,6 +136,7 @@ const formatDiffVal = (key, val) => {
 export function parseSettingsSnapshot(rawInput) {
   let obj = rawInput;
   if (typeof rawInput === 'string') {
+    if (rawInput.length > 1024*1024) throw Error('Размер снимка превышает 1 МБ.');
     const trimmed = rawInput.trim();
     if (!trimmed) throw Error('Вставьте JSON снимка настроек.');
     try {
@@ -154,6 +155,8 @@ export function parseSettingsSnapshot(rawInput) {
     throw Error(`Снимок принадлежит другому инструменту (${String(obj.product)}).`);
   }
 
+  for(const field of ['appearance','general','units'])if(Object.hasOwn(obj,field)&&
+    (obj[field]===null || typeof obj[field]!=='object' || Array.isArray(obj[field])))throw Error('Неверный формат раздела '+field);
   const rawAppearance = obj.appearance && typeof obj.appearance === 'object' && !Array.isArray(obj.appearance)
     ? obj.appearance
     : (!obj.general && APPEARANCE.keys.some(k => Object.prototype.hasOwnProperty.call(obj, k)) ? obj : null);
@@ -166,6 +169,11 @@ export function parseSettingsSnapshot(rawInput) {
     throw Error('В JSON не найдены разделы general или appearance.');
   }
 
+  if (obj.scope != null && !['all','appearance'].includes(obj.scope)) throw Error('Неизвестный раздел снимка.');
+  if (obj.scope === 'appearance' && rawGeneral) throw Error('Снимок оформления содержит общие настройки.');
+  if (obj.units) for(const [k,unit] of Object.entries(obj.units)){
+    if(Object.hasOwn(SNAPSHOT_UNITS,k) && SNAPSHOT_UNITS[k]!==unit) throw Error('Неверные единицы для '+k);
+  }
   const warnings = [];
   let appearancePatch = null;
   let appearanceKeys = [];
@@ -176,7 +184,8 @@ export function parseSettingsSnapshot(rawInput) {
       if (['accentColor', 'bgColor', 'settingsBgColor', 'settingsPanelColor', 'settingsAccentColor', 'dockBorderColor'].includes(k)) {
         const hex = APPEARANCE.parseColor(String(v ?? ''));
         if (!hex) throw Error(`Некорректный цвет для ${k}: ${String(v)}`);
-        candidate[k] = hex;
+        candidate[k] = APPEARANCE.neutral(hex);
+        if (!APPEARANCE.isNeutralGray(hex)) warnings.push(k + ' приведён к нейтральному серому.');
       } else if (k === 'accentMode') {
         if (!['minimal', 'normal', 'strong'].includes(v)) throw Error(`Неизвестный режим акцента: ${String(v)}`);
         candidate[k] = v;
@@ -184,7 +193,7 @@ export function parseSettingsSnapshot(rawInput) {
         if (typeof v !== 'boolean') throw Error('settingsPatternEnabled должен быть boolean (true/false)');
         candidate[k] = v;
       } else {
-        const n = Number(v);
+        const n = typeof v === 'number' ? v : NaN;
         if (v === null || v === '' || typeof v === 'boolean' || !Number.isFinite(n)) {
           throw Error(`Поле ${k} должно быть конечным числом.`);
         }
@@ -214,17 +223,17 @@ export function parseSettingsSnapshot(rawInput) {
         if (typeof v !== 'boolean') throw Error(`Поле ${k} должно быть boolean (true/false).`);
         generalPatch[k] = v;
       } else if (k === 'theme') {
-        if (!['light', 'dark'].includes(v)) throw Error('theme должен быть "dark" или "light".');
+        if (!['light', 'dark', 'system'].includes(v)) throw Error('Допустимые темы — dark, light, system.');
         generalPatch[k] = v;
       } else if (k === 'title') {
         if (typeof v !== 'string' || !v.trim()) throw Error('Название должно быть непустой строкой.');
         generalPatch[k] = text(v.trim(), 48);
       } else if (['fontSize', 'panelScale', 'budgetAlertPercent'].includes(k)) {
-        const n = Number(v);
+        const n = typeof v === 'number' ? v : NaN;
         if (v === null || v === '' || typeof v === 'boolean' || !Number.isFinite(n) || n < 0) {
           throw Error(`Поле ${k} должно быть неотрицательным числом.`);
         }
-        const [gMin, gMax] = k === 'fontSize' ? [8, 72] : k === 'panelScale' ? [0.25, 4] : [1, 100];
+        const [gMin, gMax] = k === 'fontSize' ? [8, Infinity] : k === 'panelScale' ? [0.25, Infinity] : [1, 100];
         if (n < gMin || n > gMax) {
           warnings.push(`${k}: ${n} ограничено до допустимых границ [${gMin}, ${gMax}]`);
         }
@@ -237,7 +246,7 @@ export function parseSettingsSnapshot(rawInput) {
         generalPatch[k] = v;
       } else if (k === 'usdPer10k' || k === 'rubPerUsd') {
         if (v !== null) {
-          const n = Number(v);
+          const n = typeof v === 'number' ? v : NaN;
           if (typeof v === 'boolean' || !Number.isFinite(n) || n < 0) {
             throw Error(`Поле ${k} должно быть числом >= 0 или null.`);
           }
@@ -255,6 +264,7 @@ export function parseSettingsSnapshot(rawInput) {
     if (!generalKeys.length) generalPatch = null;
   }
 
+  if (!generalPatch && !appearancePatch) throw Error('Нет поддерживаемых настроек.');
   return {
     schemaVersion: SNAPSHOT_SCHEMA,
     scope: generalPatch ? 'all' : 'appearance',
@@ -279,12 +289,12 @@ export function resolveSnapshotPatch(parsed, currentSettings = {}, mode = 'merge
       Object.assign(patch, parsed.general);
     }
   }
-  const targetTheme = parsed.general?.theme;
-  const themeChanged = (targetTheme === 'light' || targetTheme === 'dark')
+  const targetTheme = patch.theme;
+  const themeChanged = ['light','dark','system'].includes(targetTheme)
     && (isReplace || targetTheme !== currentSettings?.theme);
   const pageThemePatch = themeChanged ? APPEARANCE.themeDefaults(targetTheme) : null;
 
-  if (parsed.appearance || pageThemePatch) {
+  if (parsed.appearance || pageThemePatch || isReplace) {
     const baseApp = isReplace
       ? {
           ...APPEARANCE.defaults,
@@ -413,12 +423,21 @@ export function openSettingsSnapshotDialog({
 
   const toolbar = document.createElement('div');
   toolbar.className = 'actions';
+  let actionPending=false, revision=0;
   const mkBtn = (text, fn, cls = '') => {
     const b = document.createElement('button');
     b.type = 'button';
     if (cls) b.className = cls;
     b.textContent = text;
-    b.addEventListener('click', fn);
+    b.addEventListener('click', async event=>{
+      if(actionPending)return;
+      actionPending=true;
+      try{await fn(event);}
+      catch(error){
+        validationBox.textContent='Не удалось применить настройки — '+error.message;
+        validationBox.setAttribute('role','alert');
+      }finally{actionPending=false;}
+    });
     return b;
   };
 
@@ -470,6 +489,7 @@ export function openSettingsSnapshotDialog({
   };
 
   const validate = () => {
+    revision++;
     const raw = area.value.trim();
     if (!raw) {
       parsedSnapshot = null;
@@ -497,7 +517,7 @@ export function openSettingsSnapshotDialog({
       if (details.length) {
         const list = document.createElement('ul');
         list.className = 'snapshot-diff-list';
-        for (const d of details.slice(0, 8)) {
+        for (const d of details) {
           const li = document.createElement('li');
           const lbl = document.createElement('span');
           lbl.textContent = d.label;
@@ -506,12 +526,6 @@ export function openSettingsSnapshotDialog({
           val.textContent = `${d.from} → ${d.to}`;
           li.append(lbl, val);
           list.append(li);
-        }
-        if (details.length > 8) {
-          const more = document.createElement('li');
-          more.className = 'muted';
-          more.textContent = `…и ещё ${details.length - 8}`;
-          list.append(more);
         }
         validationBox.append(list);
       }
@@ -529,7 +543,7 @@ export function openSettingsSnapshotDialog({
       validationBox.replaceChildren();
       const err = document.createElement('p');
       err.className = 'small warn';
-      err.textContent = '⚠ ' + e.message;
+      err.textContent = e.message;
       validationBox.append(err);
       applyBtn.disabled = promoteBtn.disabled = savePresetBtn.disabled = true;
     }
@@ -540,7 +554,9 @@ export function openSettingsSnapshotDialog({
       if (typeof navigator?.clipboard?.readText !== 'function') {
         throw Error('Чтение буфера недоступно — вставьте через Ctrl+V в поле ниже.');
       }
+      const before=revision;
       const txt = await navigator.clipboard.readText();
+      if(before!==revision)return;
       if (!txt) throw Error('Буфер обмена пуст.');
       area.value = txt;
       validate();
@@ -562,8 +578,19 @@ export function openSettingsSnapshotDialog({
       const f = fileInput.files?.[0];
       fileInput.onchange = null;
       if (!f) return;
-      area.value = await f.text();
-      validate();
+      const before=revision;
+      try{
+        if(f.size>1024*1024)throw Error('Размер файла превышает 1 МБ.');
+        const contents=await f.text();
+        if(before!==revision||!dialog.isConnected)return;
+        area.value=contents;
+        validate();
+      }catch(error){
+        if(before!==revision)return;
+        parsedSnapshot=null;
+        applyBtn.disabled=promoteBtn.disabled=savePresetBtn.disabled=true;
+        validationBox.textContent=error.message;
+      }
     };
     fileInput.click();
   });

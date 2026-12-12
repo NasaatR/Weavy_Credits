@@ -1,3 +1,4 @@
+import {readAmount} from './credit-values.js';
 import {modelIdentity} from './model-matching.js';
 import {VERSION} from './version.js';
 import {subscriptionPlan} from './currency.js';
@@ -5,14 +6,14 @@ import {historicalModel,historicalParams,sameModel} from './pricing.js';
 import {savedProjection,cleanSaved,ingestSaved,reconcileSaved,outputMeta,cleanOutput,mergeHistoryParams} from './history.js';
 import {text,number,iso,key,fileKey,params,safeUrl,addRuns,cleanShape,mergeOutputs} from './core.js';
 // Recognizers grounded in user's 2026-09-22 diagnostic schemas. No guessed API URLs.
-const sid=v=>typeof v==='string'&&v.length>0&&v.length<=300&&!['__proto__','constructor','prototype'].includes(v)?v:null;
+const sid=v=>typeof v==='string'&&v.trim().length>0&&v.length<=300&&!['__proto__','constructor','prototype'].includes(v)?v:null;
 const obj=v=>v&&typeof v==='object'&&!Array.isArray(v);
 function nodeMeta(n,file){return {fileId:file.fileId,workspaceId:file.workspaceId,nodeId:sid(n.id),isModel:n.isModel===true||n.data?.menu?.isModel===true?true:n.isModel===false||n.data?.menu?.isModel===false?false:null,type:text(n.type),name:text(n.data?.label)||text(n.data?.name)||text(n.originalName),modelHint:text(n.data?.name),estimateModel:historicalModel(n),x:number(n.position?.x),y:number(n.position?.y)};}
 function inputParams(v){return historicalParams(v);}
 // Only result/output containers are traversed. Inputs are never billable outputs.
 function resultValues(n){
  const result=n.result??n.output?.result??n.output?.out;
- return Array.isArray(result)?result:obj(result)?[result]:typeof result==='string'&&result.length?[{}]:[];
+ return Array.isArray(result)?result.filter(x=>obj(x)||typeof x==='string'&&x.trim()):obj(result)?[result]:typeof result==='string'&&result.trim()?[{}]:[];
 }
 
 export function nativeProjection(body,observedAt=new Date().toISOString()){
@@ -26,7 +27,13 @@ export function nativeProjection(body,observedAt=new Date().toISOString()){
    if(!sid(parent?.id)||!Array.isArray(parent.nodeRuns))continue;
    for(const n of parent.nodeRuns.slice(0,2000)){
     if(!sid(n?.id)||!sid(n.nodeId))continue;
-    const merged=mergeOutputs([],resultValues(n).map(outputMeta)),parameters=inputParams(n);
+    const batchId=sid(b.batchId)||sid(parent.batchId);
+    const outputs=resultValues(n).map(value=>{
+     const output=outputMeta(value);
+     if(output.order!==null&&!output.batchId)output.batchId=batchId;
+     return output;
+    });
+    const merged=mergeOutputs([],outputs),parameters=inputParams(n);
     if(merged.conflict)parameters.pricingConflict=true;
     out.runs.push({recipeId:b.recipeId,batchId:sid(b.batchId)||sid(parent.batchId),recipeRunId:parent.id,nodeRunId:n.id,nodeId:n.nodeId,parentRunId:sid(n.runId),status:text(n.status,40),createdAt:iso(parent.startTime),startedAt:iso(n.startedAt),completedAt:iso(n.completedAt),updatedAt:iso(n.completedAt)||iso(n.startedAt)||iso(parent.startTime),refundedAt:iso(n.refundedAt),model:historicalModel(n),outputs:merged.outputs,parameters,resultCount:n.result!=null||n.output?.result!=null||n.output?.out!=null?merged.outputs.length:null});
    }
@@ -37,11 +44,11 @@ export function nativeProjection(body,observedAt=new Date().toISOString()){
  else if(Array.isArray(body))for(const f of body.slice(0,3000))if(obj(f)&&('poster' in f||'visibility' in f))file(f);
  if(obj(body)&&Array.isArray(body.recipes))for(const f of body.recipes.slice(0,3000))file(f);
  if(obj(body))history(body);
- if(obj(body)&&Array.isArray(body.prices))for(const p of body.prices.slice(0,4000)){if(number(p?.credits)===null||typeof p.name!=='string')continue;out.prices.push({name:text(p.name),provider:text(p.provider),credits:p.credits,modelType:text(p.modelType),modelName:text(p.modelName),modelVariant:text(p.modelVariant),extraDataShape:richShape(p.extraData),isByok:p.isByok===true,observedAt:out.observedAt});}
- if(obj(body?.menu)){const walk=(items,depth=0)=>{if(!Array.isArray(items)||depth>8)return;for(const p of items.slice(0,2000)){if(!obj(p))continue;if(number(p.price)!==null&&sid(p.id))out.menuPrices.push({id:p.id,name:text(p.displayName),modelName:text(p.modelName),price:p.price,fullPrice:number(p.fullPrice),isPerSecond:typeof p.isPerSecond==='boolean'?p.isPerSecond:null,isByok:p.isByok===true,observedAt:out.observedAt});walk(p.children,depth+1);}};walk(body.menu.models);walk(body.menu.communityModels);}
+ if(obj(body)&&Array.isArray(body.prices))for(const p of body.prices.slice(0,4000)){if(readAmount(p?.credits)===null||typeof p.name!=='string')continue;out.prices.push({name:text(p.name),provider:text(p.provider),credits:readAmount(p.credits),modelType:text(p.modelType),modelName:text(p.modelName),modelVariant:text(p.modelVariant),extraDataShape:richShape(p.extraData),isByok:p.isByok===true,observedAt:out.observedAt});}
+ if(obj(body?.menu)){const walk=(items,depth=0)=>{if(!Array.isArray(items)||depth>8)return;for(const p of items.slice(0,2000)){if(!obj(p))continue;if(readAmount(p.price)!==null&&sid(p.id))out.menuPrices.push({id:p.id,name:text(p.displayName),modelName:text(p.modelName),price:readAmount(p.price),fullPrice:readAmount(p.fullPrice),isPerSecond:typeof p.isPerSecond==='boolean'?p.isPerSecond:null,isByok:p.isByok===true,observedAt:out.observedAt});walk(p.children,depth+1);}};walk(body.menu.models);walk(body.menu.communityModels);}
  for(const workspace of [body?.activeWorkspace,...(Array.isArray(body?.workspaces)?body.workspaces:[])]){
   if(!sid(workspace?.workspaceId)||!obj(workspace.subscription))continue;const sub=workspace.subscription;
-  const q={workspaceId:workspace.workspaceId,creditsPerDollar:number(sub.creditsPerDollar),planName:text(sub.name,80),planType:text(sub.type,80),planId:subscriptionPlan(sub.name)||subscriptionPlan(sub.type),billingCycle:text(sub.billingCycle,40),monthlyCredits:number(sub.monthlyCredits),observedAt:out.observedAt};
+  const q={workspaceId:workspace.workspaceId,creditsPerDollar:readAmount(sub.creditsPerDollar),planName:text(sub.name,80),planType:text(sub.type,80),planId:subscriptionPlan(sub.name)||subscriptionPlan(sub.type),billingCycle:text(sub.billingCycle,40),monthlyCredits:readAmount(sub.monthlyCredits),observedAt:out.observedAt};
   if(!out.accountPrices.some(x=>x.workspaceId===q.workspaceId))out.accountPrices.push(q);
   if(workspace===body.activeWorkspace)out.accountPrice=q;
  }
@@ -51,14 +58,14 @@ export function nativeProjection(body,observedAt=new Date().toISOString()){
  return out;
 }
 // Sample heterogeneous arrays rather than only element zero. Values are never exported here.
-export function richShape(v,depth=0,budget={n:0}){if(++budget.n>1800||depth>13)return '…';if(v===null)return 'null';if(Array.isArray(v)){if(!v.length)return ['empty'];const samples=[];const indices=[...new Set([...Array(Math.min(8,v.length)).keys(),...v.map((x,i)=>x?.isModel===true?i:-1).filter(i=>i>=0).slice(0,12),v.length-1])];for(const i of indices){const sh=richShape(v[i],depth+1,budget),s=JSON.stringify(sh);if(!samples.some(x=>JSON.stringify(x)===s))samples.push(sh);if(samples.length>=8)break;}return samples;}if(typeof v!=='object')return typeof v;const out=Object.create(null);for(const [k,x]of Object.entries(v).slice(0,100)){if(/prompt|authorization|cookie|password|secret|email|base64|access.?token|refresh.?token/i.test(k))continue;const name=/^[a-zA-Z_][a-zA-Z0-9_]{0,55}$/.test(k)?k:'<dynamic-key>';out[name]=richShape(x,depth+1,budget);}return out;}
+export function richShape(v,depth=0,budget={n:0}){if(++budget.n>1800||depth>13)return '…';if(v===null)return 'null';if(Array.isArray(v)){if(!v.length)return ['empty'];const samples=[];const indices=[...new Set([...Array(Math.min(8,v.length)).keys(),...v.slice(0,256).flatMap((x,i)=>x?.isModel===true?[i]:[]).slice(0,12),v.length-1])];for(const i of indices){const sh=richShape(v[i],depth+1,budget),s=JSON.stringify(sh);if(!samples.some(x=>JSON.stringify(x)===s))samples.push(sh);if(samples.length>=8)break;}return samples;}if(typeof v!=='object')return typeof v;const out=Object.create(null);for(const [k,x]of Object.entries(v).slice(0,100)){if(/prompt|authorization|cookie|password|secret|email|base64|access.?token|refresh.?token/i.test(k))continue;const name=/^[a-zA-Z_][a-zA-Z0-9_]{0,55}$/.test(k)?k:'<dynamic-key>';out[name]=richShape(x,depth+1,budget);}return out;}
 export function initNative(s){s.native??={saved:{},nodes:{},pending:{},prices:{},menuPrices:{},batches:{},modelShapes:[],accountPrices:{},lastSeen:null};s.native.saved??={};return s.native;}
 export function cleanNativeProjection(p){
  // Re-project all structures in the worker: the page cannot supply ledger events.
  const out={files:[],nodes:[],runs:[],saved:[],prices:[],menuPrices:[],batches:[],modelShapes:[],accountPrice:null,accountPrices:[],observedAt:iso(p?.observedAt)||new Date().toISOString()};
  for(const f of (p?.files||[]).slice(0,10000))if(sid(f.fileId)&&sid(f.workspaceId))out.files.push({fileId:f.fileId,workspaceId:f.workspaceId,name:text(f.name),full:!!f.full});
  for(const n of (p?.nodes||[]).slice(0,10000))if(sid(n.fileId)&&sid(n.workspaceId)&&sid(n.nodeId))out.nodes.push({fileId:n.fileId,workspaceId:n.workspaceId,nodeId:n.nodeId,name:text(n.name),type:text(n.type),modelHint:text(n.modelHint),estimateModel:text(n.estimateModel)||null,isModel:typeof n.isModel==='boolean'?n.isModel:null,x:number(n.x),y:number(n.y)});
- for(const r of (p?.runs||[]).slice(0,50000))if(sid(r.recipeId)&&sid(r.nodeRunId)&&sid(r.nodeId)&&sid(r.recipeRunId))out.runs.push({recipeId:r.recipeId,nodeRunId:r.nodeRunId,nodeId:r.nodeId,recipeRunId:r.recipeRunId,batchId:sid(r.batchId),status:text(r.status,40),createdAt:iso(r.createdAt),startedAt:iso(r.startedAt),completedAt:iso(r.completedAt),updatedAt:iso(r.updatedAt),refundedAt:iso(r.refundedAt),model:text(r.model)||null,outputs:(r.outputs||[]).slice(0,50000).map(cleanOutput),parameters:params(r.parameters),resultCount:number(r.resultCount)});
+ for(const r of (p?.runs||[]).slice(0,50000))if(sid(r.recipeId)&&sid(r.nodeRunId)&&sid(r.nodeId)&&sid(r.recipeRunId))out.runs.push({recipeId:r.recipeId,nodeRunId:r.nodeRunId,nodeId:r.nodeId,recipeRunId:r.recipeRunId,batchId:sid(r.batchId),status:text(r.status,40),createdAt:iso(r.createdAt),startedAt:iso(r.startedAt),completedAt:iso(r.completedAt),updatedAt:iso(r.updatedAt),refundedAt:iso(r.refundedAt),model:text(r.model)||null,anonymousOffset:Number.isSafeInteger(r.anonymousOffset)&&r.anonymousOffset>0&&r.anonymousOffset<=50000?r.anonymousOffset:0,outputs:(r.outputs||[]).slice(0,50000).map(cleanOutput),parameters:params(r.parameters),resultCount:number(r.resultCount)});
  for(const r of (p?.saved||[]).slice(0,50000)){const v=cleanSaved(r);if(v)out.saved.push(v);}
  for(const r of (p?.prices||[]).slice(0,4000))if(number(r.credits)!==null&&text(r.name))out.prices.push({name:text(r.name),provider:text(r.provider),credits:r.credits,modelType:text(r.modelType),modelName:text(r.modelName),modelVariant:text(r.modelVariant),extraDataShape:cleanShape(r.extraDataShape),isByok:!!r.isByok,observedAt:out.observedAt});
  for(const r of (p?.menuPrices||[]).slice(0,4000))if(sid(r.id)&&number(r.price)!==null)out.menuPrices.push({id:r.id,name:text(r.name),modelName:text(r.modelName),price:r.price,fullPrice:number(r.fullPrice),isPerSecond:typeof r.isPerSecond==='boolean'?r.isPerSecond:null,isByok:!!r.isByok,observedAt:out.observedAt});
@@ -75,12 +82,16 @@ export function ingestNative(s,raw,pageUrl=null){const p=cleanNativeProjection(r
  for(const f of p.files){const fk=fileKey(f),old=s.files[fk];let url=old?.url||null;try{const u=new URL(pageUrl);if(f.full&&u.pathname.split('/').some(x=>decodeURIComponent(x)===f.fileId))url=safeUrl(pageUrl);}catch{}s.files[fk]={...old,workspaceId:f.workspaceId,fileId:f.fileId,name:f.name||old?.name||f.fileId,url,coverage:'partial',lastSeen:p.observedAt,nativeSeen:true};}
  for(const node of p.nodes)n.nodes[key(node.workspaceId,node.fileId,node.nodeId)]={...node,observedAt:p.observedAt};
  for(const r of p.runs){const k=key(r.recipeId,r.nodeRunId),old=n.pending[k];const terminal=x=>['completed','succeeded','success','failed','cancelled'].includes(String(x).toLowerCase());
+  if(old&&(old.nodeId!==r.nodeId||old.recipeRunId!==r.recipeRunId||old.batchId&&r.batchId&&old.batchId!==r.batchId)){
+   old.parameters.pricingConflict=true;
+   continue;
+  }
   const useNew=!old||(!old.updatedAt||r.updatedAt&&r.updatedAt>=old.updatedAt)&&(!terminal(old.status)||terminal(r.status));
   const base=useNew?r:old,extra=useNew?old:r;
-  const merged=mergeOutputs(old?.outputs||[],r.outputs||[],useNew),parameters=mergeHistoryParams(old?.parameters,r.parameters);
+  const merged=mergeOutputs(old?.outputs||[],r.outputs||[],useNew,r.anonymousOffset),parameters=mergeHistoryParams(old?.parameters,r.parameters);
  if(merged.conflict||old?.model&&r.model&&!sameModel(old.model,r.model))parameters.pricingConflict=true;
-  n.pending[k]={...extra,...base,model:base.model||extra?.model||null,batchId:base.batchId||extra?.batchId||null,refundedAt:r.refundedAt||old?.refundedAt||null,
-   parameters,outputs:merged.outputs,resultCount:base.resultCount??extra?.resultCount??null};}
+  n.pending[k]={...extra,...base,createdAt:base.createdAt||extra?.createdAt||null,startedAt:base.startedAt||extra?.startedAt||null,model:base.model||extra?.model||null,batchId:base.batchId||extra?.batchId||null,refundedAt:r.refundedAt||old?.refundedAt||null,
+   parameters,anonymousOffset:0,outputs:merged.outputs,resultCount:base.resultCount??extra?.resultCount??null};}
  const filesById=new Map();for(const f of Object.values(s.files)){if(!filesById.has(f.fileId))filesById.set(f.fileId,[]);filesById.get(f.fileId).push(f);}
  const changedFiles=new Set(p.files.map(f=>f.fileId)),changedNodes=new Set(p.nodes.map(v=>key(v.fileId,v.nodeId))),changedRuns=new Set(p.runs.map(v=>key(v.recipeId,v.nodeRunId)));
  const normalized=[];for(const r of Object.values(n.pending)){if(!changedFiles.has(r.recipeId)&&!changedNodes.has(key(r.recipeId,r.nodeId))&&!changedRuns.has(key(r.recipeId,r.nodeRunId)))continue;const matches=filesById.get(r.recipeId)||[];if(matches.length!==1)continue;const f=matches[0],meta=n.nodes[key(f.workspaceId,f.fileId,r.nodeId)];const run={workspaceId:f.workspaceId,fileId:f.fileId,runId:'weavy:'+key(r.recipeId,r.nodeRunId),nodeId:r.nodeId,nodeName:meta?.name||r.nodeId,nodeType:meta?.type||'',model:r.model,createdAt:r.createdAt,updatedAt:r.updatedAt,status:r.status,parameters:r.parameters,resultCount:r.resultCount,events:[],fileName:f.name,fileUrl:f.url,source:'weavy-native:2026-09-22',native:{isModel:meta?.isModel??null,nodeFound:!!meta,estimateModel:s.runs[key(f.workspaceId,'weavy:'+key(r.recipeId,r.nodeRunId))]?.native?.estimateModel||meta?.estimateModel||null,outputs:r.outputs,nodeRunId:r.nodeRunId,recipeRunId:r.recipeRunId,batchId:r.batchId,startedAt:r.startedAt,refundedAt:r.refundedAt,modelHint:meta?.modelHint||meta?.type||''}};normalized.push(run);count++;}if(normalized.length)addRuns(s,normalized);

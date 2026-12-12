@@ -109,5 +109,5 @@ test('sanitizeEstimatorTemplates preserves valid custom templates and stays back
   assert.equal(cleaned.length, 1);
   assert.equal(cleaned[0].id, 'tpl-1');
   assert.equal(cleaned[0].items.length, 1);
-  assert.equal(cleaned[0].items[0].count, 10000);
+  assert.equal(cleaned[0].items[0].count, 50000);
 });

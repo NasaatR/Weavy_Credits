@@ -74,3 +74,33 @@ test('extension context invalidation stops polling interval cleanly',async()=>{
  await settle();
  assert.deepEqual(cleared,[1]);
 });
+
+test('malformed structured-clone page messages do not throw or enter the storage queue',async()=>{
+ const h=setup();await settle();
+ for(const bad of [{n:1n},(()=>{const a={};a.loop=a;return a;})()]){
+  const msg=new h.window.Event('message');
+  Object.assign(msg,{origin:h.location.origin,source:h.window,data:{channel:'weavy-credits-observation-v1',transport:'fetch',native:bad}});
+  assert.doesNotThrow(()=>h.window.dispatchEvent(msg));
+ }
+ await settle();assert.equal(h.messages.filter(m=>m.type==='capture').length,0);
+});
+test('drag handle supports arrow positioning and ignores other physical keys',async()=>{
+ const h=setup();await settle();
+ const handle=h.shadow().querySelector('.dock-handle');
+ for(const code of ['KeyD','ArrowRight']){
+  const event=new h.window.Event('keydown',{bubbles:true,cancelable:true});
+  Object.assign(event,{code,shiftKey:true});handle.dispatchEvent(event);
+ }
+ await settle();const saved=h.messages.filter(m=>m.type==='position');
+ assert.equal(saved.length,1);assert.equal(saved[0].position.x,11);
+});
+test('BFCache reactivates a single timer, normal disposal removes the dock and prevents late refresh',async()=>{
+ const h=setup();await settle();
+ const trigger=(type,persisted)=>{const event=new h.window.Event(type);event.persisted=persisted;h.window.dispatchEvent(event);};
+ trigger('pagehide',true);trigger('pageshow',true);await settle();
+ assert.equal(h.intervals.length,2);assert.equal(h.document.querySelectorAll('#weavy-credits-extension').length,1);
+ trigger('pagehide',false);const n=h.messages.length;
+ h.listeners[0]({type:'changed'});h.flushTimers();await settle();
+ assert.equal(h.document.querySelector('#weavy-credits-extension'),null);
+ assert.equal(h.messages.length,n);assert.deepEqual(h.clearedIntervals,[1,2]);
+});

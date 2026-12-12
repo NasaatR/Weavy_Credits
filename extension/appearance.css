@@ -10,8 +10,8 @@
   border: var(--wcr-border-width, 1px) solid var(--wcr-border-color, rgba(255, 255, 255, .14));
   border-radius: var(--wcr-radius, 9px);
   opacity: 1;
-  backdrop-filter: var(--wcr-blur, none);
-  -webkit-backdrop-filter: var(--wcr-blur, none);
+  backdrop-filter: grayscale(1) var(--wcr-blur, blur(0px));
+  -webkit-backdrop-filter: grayscale(1) var(--wcr-blur, blur(0px));
   box-shadow: var(--wcr-shadow, none);
   transition: border-color .18s cubic-bezier(.22, 1, .36, 1), box-shadow .18s cubic-bezier(.22, 1, .36, 1);
 }
@@ -97,16 +97,6 @@
   :is(.dock, #dock-preview-box) button:hover,
   :is(.dock, #dock-preview-box) button:active,
   .dock.is-dragging .dock-handle { transform: none !important; }
-}
-
-/* Emoji glyphs are optically centered separately from the button hit target. */
-:is(.dock, #dock-preview-box) .wcr-glyph,
-.wcr-glyph {
-  display: block;
-  line-height: 1;
-  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", system-ui;
-  transform: translateY(-1px);
-  pointer-events: none;
 }
 
 .dock .value,

@@ -1,0 +1,45 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{color-scheme:dark;--bg:#1e1e1e;--text:#fff;--surface:#292929;--muted:#bbb;--accent:#fff;--accent-text:#141414;--border:#ffffff25;--small:12px}
+body{width:374px;margin:0;background:var(--bg);color:var(--text);font:14px/1.36 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scrollbar-color:var(--muted) var(--bg)}
+header,.actions,.spread{display:flex;align-items:center;gap:7px}
+header{padding:14px 16px 10px}
+.mark{width:28px;height:28px;display:grid;place-items:center;flex:none;border-radius:8px;font-weight:840;letter-spacing:-1px;background:var(--text);color:var(--bg)}
+#title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;letter-spacing:.045em}
+button,select,textarea{font:inherit;color:inherit;min-width:0;border:1px solid var(--border);border-radius:8px;background:var(--surface);padding:7px 10px;cursor:pointer;min-height:32px;accent-color:var(--accent)}
+button{font-size:13px;font-weight:550;transition:background-color .15s,transform .15s}
+button:hover:not(:disabled),select:hover{background:var(--surface2,var(--surface))}
+button:disabled,select:disabled{opacity:.6;cursor:default}
+button:active:not(:disabled){transform:scale(.965)}
+:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+svg{display:block;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
+#theme{font-size:12px}
+#settings{padding:6px}
+main{padding:0 16px}
+select,textarea{width:100%;text-overflow:ellipsis;cursor:pointer}
+textarea{cursor:text}
+#metrics{margin-top:10px;--font:14px}
+.label,.periods span,#coverage,#status,.credits{font-size:12px;color:var(--muted)}
+#amount{font-size:38px;line-height:1.16;font-weight:655;letter-spacing:-.04em;margin:3px 0}
+#amount small{font-size:15px;letter-spacing:0;font-weight:500;color:var(--muted)}
+#coverage{margin-top:5px}
+#budget{margin-top:12px;font-size:12px}
+.rail{margin-top:6px;height:5px;border-radius:4px;background:var(--border);overflow:hidden}
+.rail i{display:block;height:100%;background:var(--text);transition:width .2s ease-out}
+.periods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.periods div{display:grid;gap:3px;border-radius:10px;padding:10px 12px;background:var(--surface);border:1px solid var(--border)}
+.periods strong{font-size:15px;font-weight:620}
+.spread{justify-content:space-between}
+footer{padding:10px 16px;background:var(--bg);border-top:1px solid var(--border)}
+.actions button{min-height:36px}
+#report{background:var(--accent);color:var(--accent-text);flex:1}
+#report:hover{filter:contrast(.75)}
+#dock[aria-pressed=true]{border-color:var(--text)}
+#dock[aria-pressed=true]::before{content:"✓ "}
+.credits{font-size:11px;margin-top:10px}
+#empty{padding:8px 0}
+#status:empty{display:none}
+::selection{background:var(--text);color:var(--bg)}
+@keyframes appear{from{opacity:0;transform:translateY(3px)}}
+@media (prefers-reduced-motion:no-preference){#metrics:not([hidden]),#status:not(:empty){animation:appear .16s ease-out}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;transform:none!important}}

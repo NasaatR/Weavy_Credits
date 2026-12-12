@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="dark light">
+  <title>Weavy Credits</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="pace.css">
+</head>
+<body>
+  <header>
+    <div class="mark" aria-hidden="true">W</div>
+    <strong id="title">WEAVY CREDITS</strong>
+    <button id="theme" title="Сменить тему (T)" disabled>Тема</button>
+    <button id="settings" title="Настройки и перенос параметров (S)" aria-label="Настройки" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
+    </button>
+  </header>
+  <main>
+    <select id="files" aria-label="Файл Weavy" disabled><option>Загрузка…</option></select>
+    <section id="metrics" hidden>
+      <div class="label" id="basis"></div>
+      <div id="amount"></div>
+      <div id="currency"></div>
+      <div id="coverage"></div>
+      <div id="budget" hidden>
+        <div class="spread"><strong id="limit"></strong><span id="percent"></span></div>
+        <div class="rail"><i></i></div>
+      </div>
+      <div class="periods">
+        <div><span>Сегодня</span><strong id="today"></strong></div>
+        <div><span>За 7 дней</span><strong id="week"></strong></div>
+      </div>
+      <div id="pace"></div>
+    </section>
+    <p id="empty" hidden></p>
+    <p id="status" role="status" aria-live="polite"></p>
+    <textarea id="fallback" hidden rows="4" readonly aria-label="Сводка для копирования"></textarea>
+  </main>
+  <footer>
+    <div class="actions">
+      <button id="report" title="Открыть отчёт (R)" disabled>Весь отчёт</button>
+      <button id="copy" title="Копировать сводку (C)" disabled>Копировать</button>
+      <button id="dock" aria-pressed="false" title="Виджет в Weavy (D)" disabled>Виджет</button>
+    </div>
+    <div class="spread credits"><span>Made by Nasaat</span><span id="version"></span></div>
+  </footer>
+  <script type="module" src="popup.js"></script>
+</body></html>

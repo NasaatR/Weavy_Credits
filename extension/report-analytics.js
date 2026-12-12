@@ -1,3 +1,4 @@
+import {creditSum} from './credit-values.js';
 import {centralCredits} from './core.js';
 
 export const PERIOD_FILTERS = Object.freeze([
@@ -22,7 +23,7 @@ const needsPrecisionCost = c =>
  * Formats a timestamp into local calendar YYYY-MM-DD, or null if absent/invalid.
  */
 export function localDateKey(value) {
-  if (!value) return null;
+  if (value == null || value === '' || typeof value === 'boolean') return null;
   const d = value instanceof Date ? value : new Date(value);
   const ms = d.getTime();
   if (!Number.isFinite(ms)) return null;
@@ -60,6 +61,7 @@ export function filterRunsByPeriod(runs = [], periodId = 'all', now = new Date()
       excludedUndated++;
       continue;
     }
+    if (ts > now.getTime()) continue;
     if (periodId === 'today') {
       if (localDateKey(ts) === todayKey) matched.push(r);
     } else if (ts >= startMs && ts <= endMs) {
@@ -129,15 +131,17 @@ export function computeDailySpend(rows = [], { maxDays = 14 } = {}) {
     const b = buckets.get(dk);
     b.runsCount++;
     const c = r.cost;
-    if (c?.kind === 'actual') {
+    if (centralCredits(c) === null) {
+      b.unknownCount++;
+    } else if (c?.kind === 'actual') {
       b.actualCount++;
-      b.actualCredits += c.credits || 0;
-      b.totalCredits += c.credits || 0;
+      b.actualCredits = creditSum(b.actualCredits,c.credits);
+      b.totalCredits = creditSum(b.totalCredits,c.credits);
     } else if (c?.kind === 'estimate') {
       b.estimateCount++;
       const mid = centralCredits(c) ?? 0;
-      b.estimateCentral += mid;
-      b.totalCredits += mid;
+      b.estimateCentral = creditSum(b.estimateCentral,mid);
+      b.totalCredits = creditSum(b.totalCredits,mid);
       if ((c.maxCredits ?? c.credits) !== c.credits) b.hasRange = true;
     } else {
       b.unknownCount++;
@@ -145,7 +149,7 @@ export function computeDailySpend(rows = [], { maxDays = 14 } = {}) {
   }
 
   const allDays = [...buckets.values()].sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  const days = allDays.slice(0, maxDays);
+  const days = allDays.slice(0, maxDays).map(d => d.actualCount || d.estimateCount ? d : {...d, totalCredits:null});
   const maxDayCredits = days.reduce((m, d) => Math.max(m, d.totalCredits), 0);
 
   return {
@@ -160,49 +164,52 @@ export function computeDailySpend(rows = [], { maxDays = 14 } = {}) {
  * Summarizes today and 7-day activity directly from already-evaluated rows.
  */
 export function computePaceMetrics(rows = [], now = new Date()) {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const todayKey = localDateKey(today);
-  const weekStartMs = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6).getTime();
-  const weekEndMs = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999).getTime();
+  return burnRate(rows, null, now);
+}
 
-  let todayCredits = 0, todayRuns = 0, todayHasEstimate = false, todayUnknown = 0;
-  let weekCredits = 0, weekRuns = 0, weekHasEstimate = false, weekUnknown = 0;
-  let datedRuns = 0, undatedRuns = 0;
-
-  for (const r of rows) {
-    if (!r?.createdAt) {
-      undatedRuns++;
-      continue;
-    }
-    const ts = Date.parse(r.createdAt);
-    if (!Number.isFinite(ts)) {
-      undatedRuns++;
-      continue;
-    }
-    datedRuns++;
-    const dk = localDateKey(ts);
-    const val = centralCredits(r.cost);
-    const isEst = r.cost?.kind === 'estimate';
-    const isUnk = r.cost?.kind === 'unknown';
-
-    if (dk === todayKey) {
-      todayRuns++;
-      if (val !== null) todayCredits += val;
-      if (isEst) todayHasEstimate = true;
-      if (isUnk) todayUnknown++;
-    }
-    if (ts >= weekStartMs && ts <= weekEndMs) {
-      weekRuns++;
-      if (val !== null) weekCredits += val;
-      if (isEst) weekHasEstimate = true;
-      if (isUnk) weekUnknown++;
-    }
+// Bucket by local calendar, including the partially elapsed current day.
+// Never subtract 24h to step through a DST transition.
+export function burnRate(rows, budget, now = new Date()) {
+  const bucket = () => ({credits:null, runs:0, priced:0, hasEstimate:false, unknown:0});
+  const dates = Array.from({length:14}, (_,i) => ({
+    ...bucket(), date: localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 13 + i))
+  }));
+  const index = new Map(dates.map((item, i) => [item.date, i]));
+  const week = bucket(), previous = bucket(), all = bucket();
+  let undatedRuns = 0, datedRuns = 0, future = 0, high = 0;
+  function add(b, credit, kind) {
+    b.runs++;
+    if (credit === null) { b.unknown++; return; }
+    b.priced++;
+    b.credits = creditSum(b.credits ?? 0,credit);
+    b.hasEstimate ||= kind === 'estimate';
   }
-
-  return {
-    datedRuns,
-    undatedRuns,
-    today: { credits: todayCredits, runs: todayRuns, hasEstimate: todayHasEstimate, unknown: todayUnknown },
-    week: { credits: weekCredits, runs: weekRuns, hasEstimate: weekHasEstimate, unknown: weekUnknown }
-  };
+  for (const r of rows) {
+    if (r.cost?.kind === 'ignored') continue;
+    const c = centralCredits(r.cost), kind = r.cost?.kind;
+    add(all,c,kind);
+    if (c!==null) high = creditSum(high,r.cost.maxCredits ?? c);
+    const ts = r.createdAt ? Date.parse(r.createdAt) : NaN;
+    if (!Number.isFinite(ts)) { undatedRuns++; continue; }
+    if (ts > now.getTime()) { future++; continue; }
+    datedRuns++;
+    const idx = index.get(localDateKey(ts));
+    if (idx === undefined) continue;
+    add(dates[idx],c,kind);
+    add(idx < 7 ? previous : week,c,kind);
+  }
+  const days = dates.slice(7);
+  const measuredDays = days.filter(d => d.priced).length;
+  const daily = Number.isFinite(week.credits) ? week.credits / 7 : null;
+  const perRun = daily !== null ? week.credits / week.priced : null;
+  const partial = !!(undatedRuns || future || all.unknown);
+  const validBudget = Number.isFinite(budget) && budget >= 0;
+  const remaining = validBudget && Number.isFinite(all.credits) ? creditSum(budget,-all.credits) : null;
+  const risk = remaining===null ? null : remaining < 0 ? 'over' : high>budget ? 'range' : remaining===0 ? 'spent' : 'ok';
+  const runway = !partial && daily>0 && measuredDays>=2 && remaining!==null && risk!=='range'
+    ? Math.max(0,remaining)/daily : null;
+  const change = !partial && previous.credits>0 && daily!==null ? (week.credits/previous.credits-1)*100 : null;
+  return {week,previous,days,today:days.at(-1),all,daily,perRun,measuredDays,partial,
+    datedRuns,undatedRuns,future,remaining,risk,high,
+    change:Number.isFinite(change)?change:null, runway:Number.isFinite(runway)?runway:null};
 }

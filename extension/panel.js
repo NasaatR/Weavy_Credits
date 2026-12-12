@@ -1,3 +1,4 @@
+import {creditSum, affordableUnits} from './credit-values.js';
 import {appearanceSections, applyPageAppearance} from './appearance-ui.js';
 import {
   sliderWithInput,
@@ -57,9 +58,10 @@ import {
   filterRowsByStatus,
   computeStatusCounts,
   computeDailySpend,
-  computePaceMetrics
+  burnRate
 } from './report-analytics.js';
 
+import {paceView, spendLabel} from './pace-view.js';
 const $ = s => document.querySelector(s), main = $('#main'), navButtons = [...document.querySelectorAll('[data-view]')];
 let state, context, tabId = Number(new URLSearchParams(location.search).get('tab')) || null;
 let view = new URLSearchParams(location.search).get('view') || 'report';
@@ -108,13 +110,14 @@ const updateStickyMetrics = () => {
 let estimatorOpen = false, estimatorModel = '', estimatorSearch = '', estimatorCount = 1, estimatorParams = {}, planItems = [];
 const persistEstimatorPlan = () => {
   try {
-    chrome.storage?.session?.set?.({ estimatorPlan: planItems })?.catch?.(() => {});
+    chrome.storage?.session?.set?.({ estimatorPlan: planItems.map(({id,model,count,parameters})=>({id,model,count,parameters})) })?.catch?.(() => {});
   } catch {}
 };
 
 const numberFormats = new Map();
 const fmt = (v, max = 2) => {
-  if (v == null) return '—';
+  if (!Number.isFinite(v)) return '—';
+  if(v>0&&v<10**(-max))return '<'+String(10**(-max)).replace('.',',');
   if (!numberFormats.has(max)) numberFormats.set(max, new Intl.NumberFormat('ru-RU', { maximumFractionDigits: max }));
   return numberFormats.get(max).format(v);
 };
@@ -187,7 +190,7 @@ function toast(t, tone = 'info') {
   box.dataset.tone = tone;
   box.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => box.hidden = true, 15000);
+  toast.timer = setTimeout(() => box.hidden = true, tone === 'error' ? 12000 : 4000);
 }
 $('#message').onclick = () => { clearTimeout(toast.timer); $('#message').hidden = true; };
 
@@ -346,24 +349,28 @@ function moneyBlock(value, maxValue = null, ms = moneySettings()) {
 
 function renderBudgetMeter(budget, sum, ms, titlePrefix = 'Бюджет') {
   const alertPct = state.settings.budgetAlertPercent ?? 80;
-  const spent = sum.actual + sum.estimateCentral;
-  const maxSpent = sum.actual + sum.estimateMax;
+  const spent = reportTotal(sum);
+  if(spent===null)return el('div',{class:'budget small is-warn'},
+    el('strong',{},titlePrefix+' '+fmt(budget)+' кр.'),el('p',{},'Недостаточно данных для расчёта остатка.'));
+  const maxSpent = creditSum(sum.actual,sum.estimateMax);
   const pct = budget > 0 ? Math.round(spent / budget * 100) : (spent > 0 ? 100 : 0);
   const fillWidth = Math.min(100, Math.max(0, pct));
 
   let tone = 'ok', statusText = 'В рамках доступной истории';
   if (sum.actual > budget) {
     tone = 'over';
-    statusText = `⛔ Превышен по факту на ${fmt(sum.actual - budget)} кр.`;
+    statusText = `Превышен по факту на ${fmt(sum.actual - budget)} кр.`;
   } else if (spent > budget) {
     tone = 'over';
-    statusText = `⛔ Превышен с учётом оценки (+${fmt(spent - budget)} кр.)`;
+    statusText = `Превышен с учётом оценки (+${fmt(spent - budget)} кр.)`;
   } else if (maxSpent > budget) {
     tone = 'warn';
-    statusText = `⚠️ Верхняя граница (${fmt(maxSpent)} кр.) превышает бюджет`;
-  } else if (pct >= alertPct) {
+    statusText = `Верхняя граница (${fmt(maxSpent)} кр.) превышает бюджет`;
+  } else if (budget===spent) {
+    tone='warn'; statusText='Бюджет исчерпан';
+  } else if (spent * 100 >= budget * alertPct) {
     tone = 'warn';
-    statusText = `⚠️ Достигнут порог ${alertPct}% (${pct}%)`;
+    statusText = `Достигнут порог ${alertPct}% (${pct}%)`;
   } else {
     const rest = Math.max(0, budget - spent);
     const restMoney = money(rest, ms);
@@ -382,7 +389,7 @@ function renderBudgetMeter(budget, sum, ms, titlePrefix = 'Бюджет') {
     el('div', { class: 'budget-bar', role: 'progressbar', 'aria-valuenow': String(fillWidth), 'aria-valuemin': '0', 'aria-valuemax': '100' },
       el('i', { style: `width:${fillWidth}%` })
     ),
-    el('p', { class: 'budget-status' }, statusText)
+    el('p', { class: 'budget-status' }, statusText + (sum.unknown ? ' · без цены ' + sum.unknown : ''))
   );
 }
 
@@ -404,7 +411,7 @@ function dailySpendBreakdown(sum, ms) {
         { class: 'daily-row' },
         el('div', { class: 'daily-head' },
           el('span', {}, `${dd}.${mm}.${yy} · ${d.runsCount} зап.` + (d.unknownCount ? ` (${d.unknownCount} ?)` : '')),
-          el('strong', {}, `${prefix}${fmt(d.totalCredits)} кр.` + (m.rub != null ? ` · ${fmt(m.rub)} ₽` : ''))
+          el('strong', {}, d.totalCredits==null?'Без цены':`${prefix}${fmt(d.totalCredits)} кр.` + (m.rub != null ? ` · ${fmt(m.rub)} ₽` : ''))
         ),
         el('div', { class: 'top-model-bar' }, el('i', { style: `width:${share}%` }))
       );
@@ -458,11 +465,11 @@ function renderReport() {
     moneyBlock(total, null, ms)
   );
   if (allSum.total > 0) {
-    const pace = computePaceMetrics(allSum.rows);
+    const pace = burnRate(allSum.rows, state.budgets[key(...[...selected].sort())]);
     if (pace.datedRuns > 0) {
       const mkPaceBtn = (pid, label, data) => {
         const active = periodFilter === pid;
-        const valText = data.runs === 0 ? '0 кр.' : (data.hasEstimate ? '≈ ' : '') + fmt(data.credits) + ' кр.';
+        const valText = spendLabel(data);
         const b = el('button', {
           type: 'button',
           class: 'pace-chip' + (active ? ' is-active' : ''),
@@ -491,6 +498,7 @@ function renderReport() {
           }
         }, '× Сбросить период')] : [])
       ));
+      if (pace.week.runs) hero.append(paceView(pace));
     } else if (periodFilter !== 'all') {
       hero.append(el('div', { class: 'pace-strip' },
         el('button', {
@@ -921,12 +929,17 @@ function compareRows(a, b) {
 }
 
 function estimatorSection(allModels, ms) {
+  // Re-evaluate the session draft with the active tariffs, mappings and currency.
+  planItems = planItems.map(item=>({...item,estimate:estimateBatch({
+    model:item.model, count:item.count, parameters:item.parameters, rates:state.rates,
+    mappings:state.mappings, moneySettings:ms
+  })}));
   const pricedModels = allModels.filter(e => e.kind !== 'unknown' || state.rates.some(t => canonicalModelName(t.model) === modelValue(e)));
   if (!estimatorModel && pricedModels.length) estimatorModel = modelValue(pricedModels[0]);
 
   const badgeCount = el('span', { class: 'file-selection-count' }, planItems.length ? `${planItems.length} поз.` : 'план');
   const card = el('details', { class: 'card estimator-card', ...(estimatorOpen ? { open: '' } : {}) },
-    el('summary', {}, '🧮 Калькулятор сметы до запуска', badgeCount)
+    el('summary', {}, 'Калькулятор сметы до запуска', badgeCount)
   );
   card.addEventListener('toggle', () => estimatorOpen = card.open);
 
@@ -949,6 +962,9 @@ function estimatorSection(allModels, ms) {
       if (currentEntry && !q) list.unshift(currentEntry);
       else if (list.length) estimatorModel = modelValue(list[0]);
     }
+    if(!list.length)estimatorModel='';
+    else if(!estimatorModel)estimatorModel=modelValue(list[0]);
+    select.disabled=!list.length;
     select.replaceChildren(...list.map(e => el('option', { value: modelValue(e) }, e.name)));
     if (estimatorModel && list.some(e => modelValue(e) === estimatorModel)) select.value = estimatorModel;
   };
@@ -1051,7 +1067,8 @@ function estimatorSection(allModels, ms) {
     railMin: 1,
     railMax: 50,
     min: 1,
-    max: 10000,
+    max: Number.MAX_SAFE_INTEGER,
+    integer: true,
     step: 1,
     unit: 'шт.',
     formatPrecision: 0,
@@ -1107,12 +1124,16 @@ function estimatorSection(allModels, ms) {
     if (budget === undefined) return;
     const sum = summary();
     const planTotal = planItems.length ? summarizePlanItems(planItems, ms) : null;
+    if ((planTotal ? planTotal.unknown > 0 : latestEst?.kind !== 'estimate') || sum.unknown || (sum.total && reportTotal(sum)===null)) {
+      budgetImpactBox.append(note('Прогноз недоступен. Уточните стоимость всех позиций и запусков.'));
+      return;
+    }
     const plannedCentral = planTotal ? planTotal.central : (latestEst?.kind === 'estimate' ? latestEst.central : 0);
     const plannedMax = planTotal ? planTotal.max : (latestEst?.kind === 'estimate' ? latestEst.max : 0);
     const impact = computeBudgetImpact({
       budget,
-      spentCredits: sum.actual + sum.estimateCentral,
-      spentMaxCredits: sum.actual + sum.estimateMax,
+      spentCredits: creditSum(sum.actual,sum.estimateCentral),
+      spentMaxCredits: creditSum(sum.actual,sum.estimateMax),
       plannedCentral,
       plannedMax,
       alertPercent: state.settings.budgetAlertPercent ?? 80,
@@ -1121,10 +1142,12 @@ function estimatorSection(allModels, ms) {
     if (!impact.hasBudget) return;
     const fillPct = Math.min(100, Math.max(0, impact.projectedPct));
     const currentFill = Math.min(100, Math.max(0, impact.currentPct));
-    const msg = impact.level === 'over'
-      ? `⛔ Превысит бюджет на ${fmt(Math.abs(impact.remaining))} кр.`
+    const msg = impact.level !== 'over' && impact.projectedMax > budget
+      ? 'Верхняя граница сметы превышает бюджет на '+fmt(impact.projectedMax-budget)+' кр.'
+      : impact.level === 'over'
+      ? `Превысит бюджет на ${fmt(Math.abs(impact.remaining))} кр.`
       : impact.level === 'warn'
-        ? `⚠️ Достигнет ${impact.projectedPct}% бюджета (порог ${impact.threshold}%)`
+        ? `Достигнет ${impact.projectedPct}% бюджета (порог ${impact.threshold}%)`
         : `✓ После сметы останется ≈ ${fmt(impact.remaining)} кр.`;
     budgetImpactBox.append(el(
       'div',
@@ -1150,6 +1173,8 @@ function estimatorSection(allModels, ms) {
       moneySettings: ms
     });
     latestEst = est;
+    addBtn.disabled=!estimatorModel;
+    if(!estimatorModel)est.reason='По вашему запросу моделей нет. Измените поиск.';
     resultBox.replaceChildren();
     if (est.kind === 'unknown') {
       resultBox.append(el('strong', {}, 'Тариф не определён'), el('p', { class: 'small muted' }, est.reason));
@@ -1165,12 +1190,19 @@ function estimatorSection(allModels, ms) {
         ' · предварительная смета по каталогу'
       )
     );
+    const budget = state.budgets?.[key(...[...selected].sort())];
+    const sum=summary();
+    if(Number.isFinite(budget)&&!sum.unknown&&est.unitMax>0){
+      const available=creditSum(budget,-creditSum(sum.actual,sum.estimateMax));
+      const units=affordableUnits(available,est.unitMax);
+      if(Number.isSafeInteger(units))resultBox.append(el('p',{class:'small'},'По верхней цене в остаток бюджета помещается до '+fmt(units)+' шт. без других позиций сметы.'));
+    }
     paintBudgetImpact();
     return est;
   };
 
   const recalcItem = (item, nextCount) => {
-    const count = Math.max(1, Math.min(10000, Math.round(nextCount)));
+    const count = Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, Math.round(nextCount)));
     item.count = count;
     item.estimate = estimateBatch({
       model: item.model,
@@ -1279,6 +1311,7 @@ function estimatorSection(allModels, ms) {
 
   const addBtn = btn('+ В смету', () => {
     const est = paintResult();
+    if(!estimatorModel)return;
     planItems.push({
       id: typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : 'plan-' + Date.now() + '-' + planItems.length,
       model: estimatorModel,
@@ -1313,7 +1346,7 @@ function estimatorSection(allModels, ms) {
 function renderCatalog() {
   const allModels = availableModels(state), ms = moneySettings();
   main.append(
-    el('h2', {}, '🏷️ Тарифы моделей'),
+    el('h2', {}, 'Тарифы моделей'),
     el('p', { class: 'small muted catalog-help' }, 'Цены генераций в кредитах. Уточнить модель неподсчитанной ноды можно прямо в отчёте.'),
     actions(btn('Добавить тариф', () => openCustom(''), 'primary'), btn('Импорт каталога', importCatalog)),
     estimatorSection(allModels, ms)
@@ -1364,9 +1397,9 @@ function renderCatalog() {
         el('div', {},
           el('div', { class: 'catalog-price' }, e.custom ? e.priceText + ' кр.' : e.kind === 'unknown' ? 'Цена не получена' : e.min == null ? 'По формуле' : range(e.min, e.max) + ' кр.'),
           actions(
-            btn('✏️ Изменить', () => openCustom(e.model || e.name, e.custom ? e.rate : null)),
+            btn('Изменить', () => openCustom(e.model || e.name, e.custom ? e.rate : null)),
             ...(!e.custom ? [btn('Правила', () => openRate(mVal))] : []),
-            ...(e.custom || e.min != null ? [btn('В смету', () => { estimatorModel = mVal; estimatorOpen = true; estimatorParams = {}; renderCatalogFromItem(); })] : [])
+            ...(e.custom || e.min != null ? [btn('В смету', () => { estimatorModel = mVal; estimatorSearch = ''; estimatorOpen = true; estimatorParams = {}; renderCatalogFromItem(); })] : [])
           )
         )
       ));
@@ -1384,7 +1417,7 @@ function renderCatalog() {
     filters,
     count,
     list,
-    el('details', {}, el('summary', {}, '📦 Импорт и экспорт'), actions(btn('Экспорт своих тарифов', () => download('weavy-credits-rates.json', { schema: 1, rates: state.rates })), btn('Скачать встроенный каталог', () => download('weavy-credits-catalog.json', { version: CATALOG_VERSION, entries: catalogEntries() })))),
+    el('details', {}, el('summary', {}, 'Импорт и экспорт'), actions(btn('Экспорт своих тарифов', () => download('weavy-credits-rates.json', { schema: 1, rates: state.rates })), btn('Скачать встроенный каталог', () => download('weavy-credits-catalog.json', { version: CATALOG_VERSION, entries: catalogEntries() })))),
     el('p', { class: 'small muted' }, 'Цена в Weavy может зависеть от разрешения, длительности и других параметров. Каталог — источник расчёта, не подтверждение списания.')
   );
   draw();
@@ -1505,7 +1538,7 @@ async function copySummary(e) {
 
 function renderSettings() {
   const s = state.settings;
-  let draft = {};
+  let draft = {}, appearanceDraft = s.appearance;
   let saveTimer = null;
   let saveSeq = 0;
 
@@ -1523,61 +1556,47 @@ function renderSettings() {
 
   const generalStatus = el('p', { class: 'appearance-status', role: 'status', 'aria-live': 'polite' }, 'Изменения основных настроек сохраняются автоматически.');
 
-  let saveBusy = false;
-  let saveQueued = false;
-  let pendingPatch = {};
-
+  let scheduled = {};
   const commitPatch = async patch => {
     clearTimeout(saveTimer);
-    Object.assign(draft, patch);
-    Object.assign(pendingPatch, patch);
-    const seq = ++saveSeq;
-    if (saveBusy) {
-      saveQueued = true;
-      return;
-    }
-    saveBusy = true;
-    saveQueued = false;
-    const toSend = { ...pendingPatch };
-    pendingPatch = {};
-    generalStatus.dataset.state = 'saving';
-    generalStatus.textContent = 'Сохранение…';
+    saveTimer=null;
+    const toSend={...scheduled,...patch};
+    scheduled={};
+    Object.assign(draft,toSend);
+    const seq=++saveSeq;
+    generalStatus.dataset.state='saving';
+    generalStatus.textContent='Сохранение…';
     try {
-      await rpc({ type: 'settings', settings: toSend });
-      if (seq === saveSeq) {
-        Object.assign(state.settings, cleanSettings({ ...state.settings, ...toSend }));
-        for (const k of Object.keys(toSend)) delete draft[k];
-        generalStatus.dataset.state = 'ok';
-        generalStatus.textContent = '✓ Сохранено';
+      // Dispatch immediately, including pagehide. The worker serializes writes.
+      await rpc({type:'settings',settings:toSend});
+      const applied={};
+      for(const [k,v] of Object.entries(toSend)) {
+        if(draft[k]===v){applied[k]=v;delete draft[k];}
       }
-    } catch (e) {
-      if (seq === saveSeq) {
-        generalStatus.dataset.state = 'error';
-        generalStatus.textContent = 'Ошибка сохранения: ' + e.message;
+      Object.assign(state.settings,cleanSettings({...state.settings,...applied}));
+      if(seq===saveSeq&&!saveTimer&&!Object.keys(scheduled).length){
+        generalStatus.dataset.state='ok';
+        generalStatus.textContent='✓ Сохранено';
       }
-    } finally {
-      saveBusy = false;
-      if (saveQueued || Object.keys(pendingPatch).length) {
-        const queued = pendingPatch;
-        pendingPatch = {};
-        commitPatch(queued);
-      }
+      return true;
+    } catch(e) {
+      for(const [k,v] of Object.entries(toSend))if(draft[k]===v)scheduled[k]=v;
+      generalStatus.dataset.state='error';
+      generalStatus.textContent='Ошибка сохранения — '+e.message;
+      return false;
     }
   };
 
   const schedulePatch = patch => {
-    Object.assign(draft, patch);
-    generalStatus.dataset.state = 'dirty';
-    generalStatus.textContent = 'Есть несохранённые изменения…';
+    Object.assign(scheduled,patch);
+    Object.assign(draft,patch);
+    generalStatus.dataset.state='dirty';
+    generalStatus.textContent='Есть несохранённые изменения…';
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { saveTimer = null; commitPatch(patch); }, 280);
+    saveTimer=setTimeout(()=>commitPatch({}),280);
   };
   pendingFlushes.push(() => {
-    if (saveTimer !== null) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-      if (Object.keys(draft).length) return commitPatch(draft);
-    }
+    if(saveTimer!==null || Object.keys(scheduled).length) return commitPatch({});
   });
 
   const form = el('form', { class: 'settings-form section', id: 'general-settings' });
@@ -1586,7 +1605,7 @@ function renderSettings() {
   const copyAll = copySettingsControl({
     label: 'Копировать настройки',
     scope: 'all',
-    getSettings: () => ({ ...state.settings, ...draft }),
+    getSettings: () => ({ ...state.settings, ...draft, appearance: appearanceDraft }),
     getStatus: () => (generalStatus.dataset.state === 'dirty' || generalStatus.dataset.state === 'saving' ? 'pending' : 'saved'),
     download
   });
@@ -1602,7 +1621,7 @@ function renderSettings() {
 
   const pasteBtn = btn('Вставить / импорт', () => {
     openSettingsSnapshotDialog({
-      currentSettings: { ...state.settings, ...draft },
+      currentSettings: { ...state.settings, ...draft, appearance: appearanceDraft },
       getStatus: () => (generalStatus.dataset.state === 'dirty' || generalStatus.dataset.state === 'saving' ? 'pending' : 'saved'),
       download,
       triggerBtn: pasteBtn,
@@ -1629,7 +1648,7 @@ function renderSettings() {
   });
 
   const promoteCurrentBtn = btn('Сделать моими по умолчанию', async () => {
-    const snapshotSource = { ...state.settings, ...draft };
+    const snapshotSource = { ...state.settings, ...draft, appearance: appearanceDraft };
     flushPendingSettings();
     const userDefaults = promoteToUserDefaults(snapshotSource);
     await mutate({ type: 'settings', settings: { userDefaults } });
@@ -1640,6 +1659,8 @@ function renderSettings() {
     const base = s.userDefaults?.general || {};
     const patch = {
       title: base.title ?? DEFAULTS.title,
+      theme:base.theme ?? DEFAULTS.theme,
+      appearance:{...s.appearance,...APPEARANCE.themeDefaults(base.theme ?? DEFAULTS.theme)},
       fontSize: base.fontSize ?? DEFAULTS.fontSize,
       panelScale: base.panelScale ?? DEFAULTS.panelScale,
       budgetAlertPercent: base.budgetAlertPercent ?? DEFAULTS.budgetAlertPercent,
@@ -1671,7 +1692,6 @@ function renderSettings() {
     railMin: 12,
     railMax: 22,
     min: 8,
-    max: 72,
     step: 1,
     unit: 'px',
     formatPrecision: 0,
@@ -1699,7 +1719,6 @@ function renderSettings() {
     railMin: 0.6,
     railMax: 1.5,
     min: 0.25,
-    max: 4,
     step: 0.05,
     unit: '×',
     formatPrecision: 2,
@@ -1745,7 +1764,7 @@ function renderSettings() {
   }));
 
   form.append(
-    el('h2', {}, '⚙️ Основные настройки'),
+    el('h2', {}, 'Основные настройки'),
     el('div', { class: 'snapshot-bar' },
       actions(
         copyAll.button,
@@ -1759,6 +1778,11 @@ function renderSettings() {
       ),
       copyAll.status
     ),
+    segmentedControl({
+      name:'theme',label:'Тема',value:s.theme,
+      options:[{value:'light',label:'Светлая'},{value:'dark',label:'Тёмная'},{value:'system',label:'Системная'}],
+      onChange:theme=>changeTheme(theme)
+    }).el,
     field('Название расширения', titleInput),
     el('div', { class: 'appearance-grid' }, fontSizeCtrl.el, panelScaleCtrl.el),
     budgetAlertCtrl.el,
@@ -1800,8 +1824,7 @@ function renderSettings() {
     };
     for (const sw of switchControls) settings[sw.input.name] = sw.input.checked;
     try {
-      await commitPatch(settings);
-      toast('Настройки сохранены.');
+      if(await commitPatch(settings))toast('Настройки сохранены.');
     } catch (err) {
       toast(err.message);
     }
@@ -1813,6 +1836,7 @@ function renderSettings() {
       el, btn, field, input, actions, download,
       onRefresh: () => render(),
       registerFlush: fn => pendingFlushes.push(fn),
+      onDraft: value => { appearanceDraft = value; },
       save: async value => {
         await rpc({ type: 'settings', settings: { appearance: value } });
         state.settings.appearance = value;
@@ -1904,7 +1928,7 @@ function openRate(model) {
     info,
     el('p', { class: 'small muted' }, 'Выбранное правило используется для оценки. Сохранённые параметры определяют вариант цены; если их не хватает, будет диапазон.'),
     btn('Использовать тарифы этой модели', async () => { if (!modelInput.value || !select.value) throw Error('Выберите модель каталога'); await mutate({ type: 'mapping', model: modelInput.value, target: select.value }); d.close(); }, 'primary'),
-    actions(btn('✏️ Изменить цену этой модели', () => openCustom(modelInput.value || select.value)), ...(state.mappings[model] ? [btn('Вернуть автоопределение', async () => { await mutate({ type: 'mapping', model, target: null }); d.close(); })] : [])),
+    actions(btn('Изменить цену этой модели', () => openCustom(modelInput.value || select.value)), ...(state.mappings[model] ? [btn('Вернуть автоопределение', async () => { await mutate({ type: 'mapping', model, target: null }); d.close(); })] : [])),
     el('hr'),
     btn('Создать свой тариф', () => openCustom(modelInput.value || select.value)),
     actions(btn('Импортировать каталог JSON', async () => { await importCatalog(); openRate(modelInput.value); }))
@@ -1915,7 +1939,7 @@ function openRate(model) {
 }
 
 function moneyControls(s, { onChange } = {}) {
-  const box = el('section', {}, el('h3', {}, '💱 Цена кредита и курс'));
+  const box = el('section', {}, el('h3', {}, 'Цена кредита и курс'));
   const planCtrl = segmentedControl({
     name: 'creditPlan',
     label: 'Тариф Weavy',
@@ -2076,7 +2100,7 @@ function moneyControls(s, { onChange } = {}) {
 function openCustom(model, old = null) {
   const d = $('#rateDialog'), body = $('#rateBody'), opener = document.activeElement, today = new Date().toISOString().slice(0, 16);
   const builtin = catalogEntry(model) || availableModels(state).find(e => modelValue(e) === model);
-  $('#dialog-title').textContent = old ? '✏️ Изменить цену модели' : '✏️ Своя цена модели';
+  $('#dialog-title').textContent = old ? 'Изменить цену модели' : 'Своя цена модели';
   body.replaceChildren();
   const form = el('form');
   const units = el('select', { name: 'unit' }, ...['result', 'run', 'second', 'inputTokens', 'outputTokens', 'inputCount'].map(u => el('option', { value: u }, unitLabel(u))));
@@ -2088,12 +2112,12 @@ function openCustom(model, old = null) {
   const resolution = input('resolution', old?.conditions?.resolution || '', 'text', { placeholder: 'Любое · либо 1080p, 2K…' });
   const quality = el('select', { name: 'quality' }, el('option', { value: '' }, 'Любое качество'), ...['low', 'medium', 'high'].map(q => el('option', { value: q }, { low: 'Low · низкое', medium: 'Medium · среднее', high: 'High · высокое' }[q])));
   quality.value = old?.conditions?.quality || '';
-  form.append(el('details', {}, el('summary', {}, '🎛️ Только для определённых параметров'), el('div', { class: 'grid2' }, field('Разрешение', resolution), field('Качество', quality))));
+  form.append(el('details', {}, el('summary', {}, 'Только для определённых параметров'), el('div', { class: 'grid2' }, field('Разрешение', resolution), field('Качество', quality))));
   const since = input('validFrom', (old?.validFrom || today).slice(0, 16), 'datetime-local', { required: '' });
   const until = input('validTo', old?.validTo?.slice(0, 16) || '', 'datetime-local');
   const missing = Object.values(state.runs).filter(r => modelOf(r) === model && !r.createdAt).length;
   const undated = el('input', { type: 'checkbox', name: 'allowUndated', checked: !!old?.allowUndated });
-  const scope = el('details', missing ? { open: '' } : {}, el('summary', {}, '📅 К каким запускам применить'), field('Действует с (UTC)', since), field('До, не включая (UTC)', until), el('label', { class: 'check' }, undated, 'Оценивать также сохранённые результаты без даты'), missing ? el('p', { class: 'small warn' }, missing + ' результатов без даты. Для них эта цена будет только оценкой.') : null,
+  const scope = el('details', missing ? { open: '' } : {}, el('summary', {}, 'К каким запускам применить'), field('Действует с (UTC)', since), field('До, не включая (UTC)', until), el('label', { class: 'check' }, undated, 'Оценивать также сохранённые результаты без даты'), missing ? el('p', { class: 'small warn' }, missing + ' результатов без даты. Для них эта цена будет только оценкой.') : null,
     btn('Использовать для загруженной истории', () => { const dates = Object.values(state.runs).filter(r => modelOf(r) === model && r.createdAt).map(r => r.createdAt).sort(); if (dates[0]) since.value = dates[0].slice(0, 16); undated.checked = missing > 0; toast('Проверьте, что указанная цена подходила в выбранный период.'); }));
   form.append(scope);
   const source = input('source', old?.source || 'Цена в интерфейсе Weavy, проверено ' + new Date().toISOString().slice(0, 10), 'text', { required: '' });
@@ -2110,7 +2134,7 @@ function openCustom(model, old = null) {
   const preview = () => { const amount = Number(rate.value); sample.textContent = rate.value === '' ? 'Введите цену' : units.value === 'result' ? 'Пример: 3 результата → ' + fmt(amount * 3) + ' кр.' : units.value === 'second' ? 'Пример: 5 секунд → ' + fmt(amount * 5) + ' кр.' : fmt(amount) + ' кр. / ' + unitLabel(units.value); };
   rate.oninput = units.onchange = preview;
   preview();
-  form.append(sample, el('div', { class: 'dialog-footer' }, btn('Отмена', () => d.close()), el('button', { type: 'submit', class: 'primary' }, '💾 Сохранить тариф')));
+  form.append(sample, el('div', { class: 'dialog-footer' }, btn('Отмена', () => d.close()), el('button', { type: 'submit', class: 'primary' }, 'Сохранить тариф')));
   const toUtcIso = v => !v ? null : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) ? v + ':00.000Z' : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(v) ? v + 'Z' : v;
   form.onsubmit = async e => {
     e.preventDefault();
@@ -2200,22 +2224,25 @@ function appendNativeData() {
   main.append(el('details', {}, el('summary', {}, 'Доступность старой истории'), el('p', { class: 'small muted' }, 'Наблюдалось записей nodeRuns: ' + pending.length + '. Ссылок на пакеты в файлах: ' + refs.length + '. Полнота истории не подтверждена. Повторная загрузка той же записи не удваивает число запусков.'), el('p', { class: 'small muted' }, 'Если в отчёте появились запуски, но кредиты остаются неизвестными, пришлите новую диагностику после просмотра старого результата или истории в Weavy. Она покажет поля, которые первая версия пропускала.')));
 }
 
-const toggleTheme = () => {
-  if (!state) return;
-  const light = !document.body.classList.contains('light');
-  return mutate({
-    type: 'settings',
-    settings: {
-      theme: light ? 'light' : 'dark',
-      appearance: {
-        ...state.settings.appearance,
-        settingsBgColor: light ? '#f4f4f4' : '#1e1e1e',
-        settingsPanelColor: light ? '#ffffff' : '#2b2b2b',
-        settingsAccentColor: light ? '#141414' : '#ffffff'
-      }
-    }
-  }).catch(e => toast(e.message));
+const changeTheme = async theme => {
+  if(!state)return;
+  flushPendingSettings();
+  try {
+    await mutate({type:'settings',settings:{
+      theme, appearance:{...state.settings.appearance,...APPEARANCE.themeDefaults(theme)}
+    }});
+    document.querySelector('[name=theme]:checked')?.focus?.({preventScroll:true});
+  }catch(error){toast(error.message,'error');}
 };
+const toggleTheme = () => changeTheme(document.body.classList.contains('light') ? 'dark' : 'light');
+const systemTheme=window.matchMedia?.('(prefers-color-scheme: light)');
+const syncSystemTheme=()=>{
+  if(state?.settings.theme!=='system')return;
+  setTheme();
+  const preview=document.getElementById('dock-preview-box');
+  if(preview)APPEARANCE.apply(preview,APPEARANCE.effective(state.settings));
+};
+systemTheme?.addEventListener?.('change',syncSystemTheme);
 
 $('#theme').onclick = toggleTheme;
 
@@ -2322,7 +2349,8 @@ for (const [index, b] of navButtons.entries()) {
 }
 
 document.addEventListener?.('keydown', e => {
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyK' || ['k', 'K', 'л', 'Л'].includes(e.key))) {
+  if (!state || e.defaultPrevented || e.repeat || e.isComposing || e.getModifierState?.('AltGraph')) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyK' || (!e.code && ['k', 'K', 'л', 'Л'].includes(e.key)))) {
     if (document.querySelector('dialog[open]')) return;
     e.preventDefault();
     closeActiveColorPicker();
@@ -2333,21 +2361,21 @@ document.addEventListener?.('keydown', e => {
   if (document.querySelector('dialog[open]')) return;
   const target = e.target;
   const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
-  if (((e.code === 'Slash' && e.shiftKey) || e.key === '?') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (((e.code === 'Slash' && e.shiftKey) || !e.code && e.key === '?') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
     closeActiveColorPicker();
     closeActivePicker();
     openCommandPalette({ commands: buildPaletteCommands(), triggerEl: document.activeElement });
     return;
   }
-  if (((e.code === 'Slash' && !e.shiftKey) || e.key === '/') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (((e.code === 'Slash' && !e.shiftKey) || !e.code && e.key === '/') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const search = document.querySelector('[name=filter], [name=catalogBrowse], [name=estimatorSearch], [name=priceSearch]');
     if (search) { e.preventDefault(); search.focus?.(); search.select?.(); }
     return;
   }
   const views = ['report', 'catalog', 'settings', 'data'];
-  let idx = ['1', '2', '3', '4'].indexOf(e.key);
-  if (idx < 0 && !e.shiftKey) idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
+  if (e.shiftKey || typing) return;
+  const idx = e.code ? ['Digit1','Digit2','Digit3','Digit4'].indexOf(e.code) : ['1','2','3','4'].indexOf(e.key);
   if (idx >= 0 && ((e.altKey && !e.ctrlKey && !e.metaKey) || (!typing && !e.ctrlKey && !e.metaKey && !e.altKey))) {
     e.preventDefault();
     view = views[idx];
@@ -2376,7 +2404,7 @@ async function start() {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true, url: 'https://app.weavy.ai/*' });
     tabId = tabs[0]?.id || null;
   }
-  if (tabId && view !== 'settings') {
+  if (tabId && !new URLSearchParams(location.search).has('view')) {
     const saved = await chrome.storage.session.get('view:' + tabId);
     view = saved['view:' + tabId] || view;
   }
@@ -2386,6 +2414,8 @@ async function start() {
   } catch {}
   if (!['report', 'catalog', 'settings', 'data'].includes(view)) view = 'report';
   await load();
+  const file=new URLSearchParams(location.search).get('file');
+  if(file&&state.files[file]){selected=new Set([file]);render();}
 }
 
 function showBootError(e) {
@@ -2402,6 +2432,7 @@ if (topbar && typeof ResizeObserver !== 'undefined') {
 window.addEventListener?.('pagehide', e => {
   flushPendingSettings();
   if (!e?.persisted) {
+    systemTheme?.removeEventListener?.('change',syncSystemTheme);
     clearTimeout(refreshTimer);
     clearTimeout(toast.timer);
     stickyControlsObserver?.disconnect?.();

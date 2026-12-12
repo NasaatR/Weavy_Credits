@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WEAVY CREDITS",
-  "version": "2.0.4",
+  "version": "2.1.0",
   "description": "Расход по сохранённым генерациям Weavy, включая старые результаты. Тарифная оценка и подтверждённые списания раздельно.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -17,7 +17,8 @@
     "type": "module"
   },
   "action": {
-    "default_title": "WEAVY CREDITS — отчёт"
+    "default_title": "WEAVY CREDITS — отчёт",
+    "default_popup": "popup.html"
   },
   "side_panel": {
     "default_path": "panel.html"
@@ -47,6 +48,6 @@
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'"
   },
-  "version_name": "2.0.4",
+  "version_name": "2.1.0",
   "homepage_url": "https://github.com/NasaatR/Weavy_Credits"
 }

@@ -343,11 +343,13 @@ test('colorControl supports OKLCH, R=G=B contrast cues, Escape partial revert, a
   oklchBtn.click();
   assert.match(c.input.value, /^oklch\(/);
 
-  // Neutral cue shows R=G=B + contrast; colored accent triggers non-blocking tint cue
+  // Every offered swatch, including the low-contrast selection, is neutral.
   assert.match(c.popover.querySelector('.color-meta-cue').textContent, /R=G=B.*контраст/);
-  [...c.popover.querySelectorAll('.swatch-chip')].find(b => b.dataset.hex === '#60a5fa').click();
+  const swatches=[...c.popover.querySelectorAll('.swatch-chip')];
+  assert.ok(swatches.every(b=>APPEARANCE.isNeutralGray(b.dataset.hex)));
+  swatches.find(b => b.dataset.hex === '#d4d4d4').click();
   assert.equal(c.popover.querySelector('.color-meta-cue').dataset.state, 'warn');
-  assert.match(c.popover.querySelector('.color-meta-cue').textContent, /Есть оттенок/);
+  assert.match(c.popover.querySelector('.color-meta-cue').textContent, /R=G=B/);
 
   // Partial invalid typing + Escape inside textInput reverts without closing popover
   c.input.value = 'oklch(0.5';
@@ -357,7 +359,7 @@ test('colorControl supports OKLCH, R=G=B contrast cues, Escape partial revert, a
   escInput.key = 'Escape';
   c.input.dispatchEvent(escInput);
   assert.equal(c.input.hasAttribute('aria-invalid'), false);
-  assert.equal(c.getValue(), '#60a5fa');
+  assert.equal(c.getValue(), '#d4d4d4');
   assert.equal(c.popover.hidden, false);
 
   // Escape on popover closes and restores focus to swatch
@@ -382,8 +384,8 @@ test('partial snapshot import merges cleanly without clobbering light theme, sup
   // Partial appearance snapshot only specifies dockBlur: 24
   const partial = parseSettingsSnapshot('{"schemaVersion":1,"appearance":{"dockBlur":24},"general":{"fontSize":999}}');
   assert.equal(partial.isPartial, true);
-  assert.equal(partial.general.fontSize, 72);
-  assert.ok(partial.warnings.some(w => w.includes('fontSize')));
+  assert.equal(partial.general.fontSize, 999);
+  assert.deepEqual(partial.warnings, []);
 
   // Merge mode keeps light theme colors and borderRadius: 18!
   const merged = resolveSnapshotPatch(partial, lightSettings, 'merge');

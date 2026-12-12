@@ -4,6 +4,7 @@ export function createCaptureGate(send,{now=Date.now,ttl=2500,maxEntries=24,maxB
  const acknowledged=new Map(),pending=new Map();let bytes=0;
  const remove=k=>{const old=acknowledged.get(k);if(old){bytes-=old.bytes;acknowledged.delete(k);}};
  return async function capture(message){
+  if(maxEntries<1||maxBytes<1||ttl<=0)return send(message);
   let key;try{key=JSON.stringify(message,(name,value)=>name==='observedAt'?undefined:value);}catch{return send(message);}
   const size=key.length*2,time=now();
   for(const [k,item]of acknowledged)if(time-item.at>=ttl)remove(k);

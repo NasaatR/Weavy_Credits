@@ -15,12 +15,14 @@
     dockShadowDirection: [0, 360], dockShadowDistance: [0, 40], dockBorderWidth: [0, 6],
     dockBorderOpacity: [0, 100], settingsPatternSpacing: [8, 64], settingsPatternOpacity: [0, 30]
   });
-  // Genuine physical / mathematical / layout safety bounds.
+  // The range is for scrubbing. Store exact finite geometry, including
+  // values beyond the visible rail. Only opacity/alpha have a hard ceiling.
   const bounds = Object.freeze({
-    borderRadius: [0, 1000], dockButtonSize: [16, 128], dockOpacity: [0, 100],
-    dockBlur: [0, 200], dockShadow: [0, 64], dockShadowSoftness: [0, 300],
-    dockShadowDirection: [-360, 720], dockShadowDistance: [0, 200], dockBorderWidth: [0, 48],
-    dockBorderOpacity: [0, 100], settingsPatternSpacing: [2, 256], settingsPatternOpacity: [0, 100]
+    borderRadius:[0,Infinity],dockButtonSize:[16,Infinity],dockOpacity:[0,100],
+    dockBlur:[0,Infinity],dockShadow:[0,Infinity],dockShadowSoftness:[0,Infinity],
+    dockShadowDirection:[-Infinity,Infinity],dockShadowDistance:[0,Infinity],
+    dockBorderWidth:[0,Infinity],dockBorderOpacity:[0,100],
+    settingsPatternSpacing:[1,Infinity],settingsPatternOpacity:[0,100]
   });
   const clamp255 = n => Math.max(0, Math.min(255, Math.round(n)));
   const toHex = (r, g, b) => '#' + [r, g, b].map(x => clamp255(x).toString(16).padStart(2, '0')).join('');
@@ -165,10 +167,32 @@
   const themeDefaults = theme => theme === 'light'
     ? Object.freeze({ settingsBgColor: '#f4f4f4', settingsPanelColor: '#ffffff', settingsAccentColor: '#141414' })
     : Object.freeze({ settingsBgColor: '#1e1e1e', settingsPanelColor: '#2b2b2b', settingsAccentColor: '#ffffff' });
+  function neutral(raw) {
+    const hex = parseColor(raw);
+    if (!hex || isNeutralGray(hex)) return hex;
+    const channel = fromLinear(relativeLuminance(hex));
+    return toHex(channel,channel,channel);
+  }
+  const systemLight = () => !!globalThis.matchMedia?.('(prefers-color-scheme: light)').matches;
+  const resolveTheme = (choice, light = systemLight()) =>
+    choice === 'system' ? light ? 'light' : 'dark' : choice === 'light' ? 'light' : 'dark';
+  function effective(settings, light = systemLight()) {
+    const a=normalize(settings.appearance);
+    const theme=resolveTheme(settings.theme,light);
+    // System is a live presentation preference. Changing the OS color scheme
+    // must not write new overrides or fill undo history.
+    if(settings.theme==='system') Object.assign(a, themeDefaults(theme));
+    if(theme==='light'){
+      if(a.bgColor===defaults.bgColor) a.bgColor='#ffffff';
+      if(a.accentColor===defaults.accentColor) a.accentColor='#141414';
+      if(a.dockBorderColor===defaults.dockBorderColor) a.dockBorderColor='#141414';
+    }
+    return a;
+  }
   function normalize(raw = {}) {
     const s = { ...defaults, ...raw };
     for (const key of ['accentColor', 'bgColor', 'settingsBgColor', 'settingsPanelColor', 'settingsAccentColor', 'dockBorderColor']) {
-      const parsed = parseColor(s[key]);
+      const parsed = neutral(s[key]);
       s[key] = parsed || defaults[key];
     }
     for (const [key, [min, max]] of Object.entries(bounds)) {
@@ -181,7 +205,7 @@
   }
   function apply(target, raw) {
     const s = normalize(raw), color = rgb(s.bgColor), strength = s.dockShadow / 48;
-    const radians = s.dockShadowDirection * Math.PI / 180;
+    const radians = (s.dockShadowDirection % 360) * Math.PI / 180;
     const offsetX = +(Math.cos(radians) * s.dockShadowDistance).toFixed(3);
     const offsetY = +(Math.sin(radians) * s.dockShadowDistance).toFixed(3);
     const shadowAlpha = Math.min(1, .75 * strength);
@@ -190,7 +214,7 @@
       '--wcr-on-accent': foreground(s.accentColor), '--wcr-on-bg': foreground(s.bgColor),
       '--wcr-bg': s.bgColor, '--wcr-surface': `rgba(${color.join(', ')}, ${s.dockOpacity / 100})`,
       '--wcr-radius': s.borderRadius + 'px', '--wcr-button-radius': Math.max(0, s.borderRadius - 1) + 'px',
-      '--wcr-btn-size': s.dockButtonSize + 'px', '--wcr-blur': s.dockBlur ? `blur(${s.dockBlur}px)` : 'none',
+      '--wcr-btn-size': s.dockButtonSize + 'px', '--wcr-blur': `blur(${s.dockBlur}px)`,
       '--wcr-border-width': s.dockBorderWidth + 'px',
       '--wcr-border-color': `rgba(${rgb(s.dockBorderColor).join(', ')}, ${s.dockBorderOpacity / 100})`,
       '--wcr-shadow': s.dockShadow === 0 ? 'none' : `${offsetX}px ${offsetY}px ${s.dockShadowSoftness}px rgba(0,0,0,${shadowAlpha})`
@@ -229,7 +253,7 @@
   globalThis.CreditsAppearance = Object.freeze({
     defaults, keys, dockKeys, pageKeys, COLOR_KEYS, rails, bounds, normalize, apply, foreground, rgb,
     snapshot, presets, equal, equalKeys, detectPreset, sanitizePresets,
-    themeDefaults, parseColor, formatColor, hexToHsl, hslToHex, hexToOklch, oklchToHex, contrastRatio, isNeutralGray
+    themeDefaults, resolveTheme, effective, neutral, parseColor, formatColor, hexToHsl, hslToHex, hexToOklch, oklchToHex, contrastRatio, isNeutralGray
   });
 })();
 

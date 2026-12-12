@@ -1,5 +1,6 @@
+import {creditSum, creditProduct} from './credit-values.js';
 import {cost, centralCredits, money} from './core.js';
-import {catalogEntry} from './pricing.js';
+
 
 const PARAM_LABELS = Object.freeze({
   resolution: 'Разрешение',
@@ -49,7 +50,13 @@ export function estimateBatch({
   moneySettings = {},
   customRate = null
 }) {
-  const safeCount = Number.isFinite(Number(count)) && Number(count) >= 1 ? Math.round(Number(count)) : 1;
+  const safeCount = typeof count === 'number' || typeof count === 'string' && /^\d+$/.test(count) ? Number(count) : NaN;
+  const unknown = reason => ({
+    kind:'unknown', count:Number.isSafeInteger(safeCount) && safeCount > 0 ? safeCount : null,
+    unitMin:null, unitMax:null, unitCentral:null, min:null, max:null, central:null,
+    money:{usd:null,rub:null}, source:null, reason
+  });
+  if (!Number.isSafeInteger(safeCount) || safeCount < 1) return unknown('Нужно целое положительное количество.');
   const cleanParams = {};
   for (const [k, v] of Object.entries(parameters || {})) {
     if (v !== '' && v !== null && v !== undefined) cleanParams[k] = v;
@@ -71,49 +78,17 @@ export function estimateBatch({
 
   const activeRates = customRate ? [customRate, ...rates.filter(r => r.id !== customRate.id)] : rates;
   const unitCost = cost(synthetic, activeRates, mappings, {});
-  const entry = catalogEntry(model);
-
-  if (unitCost.kind === 'unknown') {
-    if (entry && entry.min != null && entry.max != null) {
-      const unitCentral = entry.min + (entry.max - entry.min) / 2;
-      const min = entry.min * safeCount;
-      const max = entry.max * safeCount;
-      const central = unitCentral * safeCount;
-      return {
-        kind: 'estimate',
-        count: safeCount,
-        unitMin: entry.min,
-        unitMax: entry.max,
-        unitCentral,
-        min,
-        max,
-        central,
-        money: money(central, moneySettings),
-        source: entry.source || 'Каталог',
-        reason: unitCost.reason || unitCost.gap || 'Диапазон по каталогу'
-      };
-    }
-    return {
-      kind: 'unknown',
-      count: safeCount,
-      unitMin: null,
-      unitMax: null,
-      unitCentral: null,
-      min: null,
-      max: null,
-      central: null,
-      money: { usd: null, rub: null },
-      source: null,
-      reason: unitCost.reason || unitCost.gap || 'Тариф модели не получен'
-    };
-  }
+  // The historical resolver already returns supported ranges. A failed
+  // match can mean an unsupported mode, a missing operand or tariff collision.
+  if (unitCost.kind !== 'estimate') return unknown(unitCost.reason || unitCost.gap || 'Тариф модели не получен');
 
   const unitMin = unitCost.credits;
   const unitMax = unitCost.maxCredits ?? unitCost.credits;
   const unitCentral = centralCredits(unitCost);
-  const min = unitMin * safeCount;
-  const max = unitMax * safeCount;
-  const central = unitCentral * safeCount;
+  const min = creditProduct(unitMin,safeCount);
+  const max = creditProduct(unitMax,safeCount);
+  const central = creditProduct(unitCentral,safeCount);
+  if (![min,max,central].every(Number.isFinite)) return unknown('Переполнение расчёта');
 
   return {
     kind: 'estimate',
@@ -133,14 +108,20 @@ export function estimateBatch({
 export function summarizePlanItems(items, moneySettings = {}) {
   let min = 0, max = 0, central = 0, priced = 0, unknown = 0;
   for (const item of items) {
-    if (item.estimate?.kind === 'estimate') {
-      min += item.estimate.min;
-      max += item.estimate.max;
-      central += item.estimate.central;
+    if (item?.estimate?.kind === 'estimate' && ['min','max','central'].every(k => Number.isFinite(item.estimate[k]) && item.estimate[k]>=0)
+        && item.estimate.min <= item.estimate.central && item.estimate.central <= item.estimate.max) {
+      min = creditSum(min,item.estimate.min);
+      max = creditSum(max,item.estimate.max);
+      central = creditSum(central,item.estimate.central);
       priced++;
     } else {
       unknown++;
     }
+  }
+  if (!priced || ![min,max,central].every(Number.isFinite)) {
+    min = max = central = null;
+    priced = 0;
+    unknown = items.length;
   }
   return {
     count: items.length,
@@ -187,7 +168,7 @@ export const BUILTIN_ESTIMATOR_TEMPLATES = Object.freeze([
 export function buildPlanFromTemplate(template, { rates = [], mappings = {}, moneySettings = {} } = {}) {
   const items = Array.isArray(template?.items) ? template.items : [];
   return items.map((item, idx) => {
-    const count = Number.isFinite(Number(item.count)) && Number(item.count) >= 1 ? Math.round(Number(item.count)) : 1;
+    const count = item.count ?? 1;
     const parameters = item.parameters && typeof item.parameters === 'object' ? { ...item.parameters } : {};
     return {
       id: (typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `plan-${Date.now()}-${idx}`),
@@ -222,15 +203,15 @@ export function computeBudgetImpact({
   const safeSpentMax = Number.isFinite(spentMaxCredits) && spentMaxCredits >= safeSpent ? spentMaxCredits : safeSpent;
   const safePlan = Number.isFinite(plannedCentral) && plannedCentral >= 0 ? plannedCentral : 0;
   const safePlanMax = Number.isFinite(plannedMax) && plannedMax >= safePlan ? plannedMax : safePlan;
-  const projectedCredits = safeSpent + safePlan;
-  const projectedMax = safeSpentMax + safePlanMax;
+  const projectedCredits = creditSum(safeSpent,safePlan);
+  const projectedMax = creditSum(safeSpentMax,safePlanMax);
   const currentPct = budget > 0 ? Math.round(safeSpent / budget * 100) : (safeSpent > 0 ? 100 : 0);
   const projectedPct = budget > 0 ? Math.round(projectedCredits / budget * 100) : (projectedCredits > 0 ? 100 : 0);
-  const remaining = budget - projectedCredits;
+  const remaining = creditSum(budget,-projectedCredits);
   const threshold = Number.isFinite(alertPercent) ? Math.max(1, Math.min(100, alertPercent)) : 80;
   let level = 'ok';
   if (projectedCredits > budget) level = 'over';
-  else if (projectedMax > budget || projectedPct >= threshold) level = 'warn';
+  else if (projectedMax > budget || projectedCredits * 100 >= budget * threshold && budget > 0) level = 'warn';
   return {
     hasBudget: true,
     budget,

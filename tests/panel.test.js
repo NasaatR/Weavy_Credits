@@ -89,7 +89,7 @@ test('model catalog searches aliases and has independent name and price sorting'
  assert.deepEqual(names,[...names].sort((a,b)=>b.localeCompare(a,'ru',{numeric:true,sensitivity:'base'})));
 });
 test('simple custom model price exposes output unit, scope and optional parameter conditions',async()=>{
- await click('✏️ Изменить');
+ await click('Изменить');
  assert.ok(document.querySelector('[name=rate]'));assert.equal(document.querySelector('[name=unit]').value,'result');
  assert.ok(document.querySelector('[name=resolution]'));assert.ok(document.querySelector('[name=quality]'));assert.ok(document.querySelector('[name=allowUndated]'));
  document.querySelector('#rateDialog').close();
@@ -148,7 +148,7 @@ test('Any LLM models are searchable in the catalogue and their missing tariffs a
  state.runs={};state.modelAssignments={};addRuns(state,[{workspaceId:'w',fileId:'f',runId:'text-model',nodeId:'any-llm',nodeName:'Any LLM',model:'anthropic/claude-opus-5',status:'completed',resultCount:1,native:{savedHistory:true}}]);
  await click('Данные');await click('Обновить');await click('Отчёт');const box=document.querySelector('.model-fix'),picker=box.querySelector('[role=combobox]');picker.onfocus();picker.value='anthropic/claude-opus-5';picker.oninput();assert.match(box.querySelector('.model-option-name').textContent,/Claude Opus 5/);assert.match(box.querySelector('[aria-live]').textContent,/тариф Weavy не получен/);picker.onblur();
  await click('Тарифы моделей');const source=document.querySelector('[aria-label="Источник тарифа"]');source.value='llm';source.onchange();const search=document.querySelector('[name=catalogBrowse]');for(const query of ['Any LLM','AnyLLM']){search.value=query;search.oninput();assert.ok(document.querySelectorAll('.catalog-item').length>0);}search.value='anthropic/claude-opus-5';search.oninput();const row=document.querySelector('.catalog-item');assert.match(row.querySelector('h3').textContent,/Claude Opus 5/);assert.equal(row.querySelector('.catalog-price').textContent,'Цена не получена');
- [...row.querySelectorAll('button')].find(b=>b.textContent==='✏️ Изменить').click();await tick();assert.equal(document.querySelector('[name=unit]').value,'run');assert.equal(document.querySelector('[name=rate]').value,'');document.querySelector('#rateDialog').close();
+ [...row.querySelectorAll('button')].find(b=>b.textContent==='Изменить').click();await tick();assert.equal(document.querySelector('[name=unit]').value,'run');assert.equal(document.querySelector('[name=rate]').value,'');document.querySelector('#rateDialog').close();
 });
 test('catalog price sorting keeps priced models ahead of unknown-price models in both directions',async()=>{
  await click('Тарифы моделей');

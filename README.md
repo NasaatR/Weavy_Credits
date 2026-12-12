@@ -1,32 +1,30 @@
 # WEAVY CREDITS
 
 [![CI](https://github.com/NasaatR/Weavy_Credits/actions/workflows/check.yml/badge.svg)](https://github.com/NasaatR/Weavy_Credits/actions/workflows/check.yml)
-![Release v2.0.4](https://img.shields.io/badge/release-v2.0.4-181818?style=flat-square&labelColor=353535)
+![Release v2.1.0](https://img.shields.io/badge/release-v2.1.0-181818?style=flat-square&labelColor=353535)
 ![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-181818?style=flat-square&labelColor=353535)
 ![UI Russian](https://img.shields.io/badge/UI-Russian-181818?style=flat-square&labelColor=353535)
 
 [Русская документация](README.ru.md) · [Testing notes](docs/TESTING.md) · [Pricing sources](docs/PRICING-RESEARCH.md) · [Data format](docs/DATA-FORMAT.md)
 
-Chrome Manifest V3 extension for tracking and estimating credit usage from saved Weavy (`app.weavy.ai`) generations. Confirmed debits/refunds and catalog estimates stay strictly separated in the audit; the main UI displays one midpoint estimate while unpriced runs remain explicitly uncounted. The extension UI is in Russian.
+Chrome Manifest V3 extension for tracking and estimating credit usage from saved Weavy (`app.weavy.ai`) generations. Confirmed debits/refunds and catalog estimates have separate audit entries. The main UI displays one midpoint estimate while unpriced runs remain explicitly uncounted. The extension UI is in Russian.
 
 ---
 
-## Preview
+## What changed in 2.1.0
 
-| Report, Pace & Inline Model Picker | Pre-flight Estimator & Budget Guardrail | Settings, Live Dock Preview & Presets |
-| :---: | :---: | :---: |
-| ![Report Overview](assets/preview-report.png) | ![Pre-flight Estimator](assets/preview-estimator.png) | ![Appearance & Dock Preview](assets/preview-settings.png) |
+Click the toolbar icon to check today's spend, see the last seven days, switch files, copy a summary or open **Весь отчёт**. The report keeps the full history, model corrections, budget and estimator. Drag the dock by its handle or focus it and use the arrow keys. Hold Shift for one-pixel adjustments.
 
----
+Daily pace divides the last seven local calendar days of priced activity by seven, including today. The cost per run uses priced runs only. The remaining-days forecast requires a budget, at least two days with priced runs and positive pace. Unpriced, undated or future runs and a high estimate crossing the limit suppress the forecast. Missing history can make the estimate optimistic.
 
 ## Download and install
 
-Version **2.0.4**, Chrome **116+**. **[Download the ready-to-load ZIP](https://github.com/NasaatR/Weavy_Credits/raw/refs/heads/main/downloads/WEAVY-CREDITS-2.0.4.zip)** (`SHA256SUMS` verified in `downloads/`). The archive contains **`WEAVY-CREDITS-2.0.4/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (unpacked developer extension, not Chrome Web Store signed; no build tools required to install).
+Version **2.1.0**, Chrome **116+**. **[Download the ready-to-load ZIP](downloads/WEAVY-CREDITS-2.1.0.zip)** (`SHA256SUMS` verified in `downloads/`). The archive contains **`WEAVY-CREDITS-2.1.0/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (unpacked developer extension, not Chrome Web Store signed; no build tools required to install).
 
 1. Extract the archive completely.
 2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
-3. Select the extracted **`WEAVY-CREDITS-2.0.4/extension`** directory, reload an open `https://app.weavy.ai/` project, and open its saved history.
-4. Open the extension side panel. Unpriced models expose an inline searchable picker directly under the total; selecting a model applies immediately for equivalent names or as a node/run exception.
+3. Select the extracted **`WEAVY-CREDITS-2.1.0/extension`** directory, reload an open `https://app.weavy.ai/` project, and open its saved history.
+4. Click the toolbar icon and choose **Весь отчёт**. Unpriced models expose an inline searchable picker directly under the total; selecting a model applies immediately for equivalent names or as a node/run exception.
 
 **Updating:** back up data in Settings, replace all files in the existing **`extension`** directory, click **Reload** in `chrome://extensions`, and reload open Weavy tabs. Keep the installed extension directory to preserve local history.
 
@@ -34,7 +32,7 @@ Version **2.0.4**, Chrome **116+**. **[Download the ready-to-load ZIP](https://g
 
 ## Key features
 
-- **Strict `R=G=B` monochrome & WCAG 2.2 AA polish:** Pure neutral gray surfaces across dark and light themes (`#141414` / `#1e1e1e` / `#2b2b2b` and `#f4f4f4` / `#ffffff`) with `>= 3.0:1` light/dark interactive borders, `40×24 px` switch inputs & `>= 24×24 px` hit targets, `320 px` reflow even at `36 px` text scale, `scroll-padding-top` focus clearance under sticky headers, focus recovery after dialog/palette re-renders (never dropping to `document.body`), and `@media (forced-colors: active)` High Contrast borders.
+- **Light, Dark and System** use neutral gray throughout the toolbar, full report and dock. System follows the operating system. Imported colors and custom presets are converted by luminance. Motion respects reduced-motion preferences.
 - **Report Quick-Filter Chips, Today/7d Pace & Daily Breakdown:** One-click time-window (`Всё время`, `Сегодня`, `7 дн.`, `30 дн.`) and status (`Все`, `Уточнить`, `Списания`, `По тарифу`, `Диапазоны`) filter chips, Hero Today/7-day pace toggles, and a per-day spend breakdown inside *Подробнее о расчёте* (without inventing timestamps for undated records or hiding full-project budget alerts).
 - **Command Palette (`Ctrl+K` / `Cmd+K` / `?`):** Layout-independent (`KeyboardEvent.code`) monochrome palette — works even on Russian keyboard layouts — to switch tabs, toggle theme or floating Weavy dock, filter report time windows, apply dock presets, jump to loaded project files, load estimator templates, or copy summaries/audits.
 - **Pre-flight estimator, templates & budget guardrail:** Collapse-ready **Калькулятор сметы до запуска** in *Тарифы моделей* features live model filtering, active-project model chips, one-click workflow templates (plus custom templates in `settings.estimatorTemplates`), `−`/`+` batch steppers, session draft persistence, and a live **Budget Impact Guardrail** (`current% → projected%`).
@@ -45,7 +43,7 @@ Version **2.0.4**, Chrome **116+**. **[Download the ready-to-load ZIP](https://g
 
 ## Settings snapshot copy/paste & default promotion
 
-Transfer, inspect, or promote your configuration via **Настройки** without exposing project names, prompt data, or local coordinates:
+Transfer, inspect, or promote your configuration via **Настройки** without exposing project names, prompt data, or local coordinates.
 
 | Action | Behavior |
 | --- | --- |
@@ -63,6 +61,7 @@ Shortcuts use physical `KeyboardEvent.code`, so `Ctrl+K`, `/`, `?`, and `1`–`4
 
 | Shortcut | Action |
 | --- | --- |
+| Popup `R` / `S` / `C` / `D` / `T` | Open report / settings, copy summary, toggle dock, cycle theme |
 | `Ctrl+K` / `Cmd+K` / `?` | Open Command Palette & shortcut hints |
 | `1`–`4` or `Alt+1`–`Alt+4` | Switch views (*Отчёт*, *Тарифы моделей*, *Настройки*, *Данные*) |
 | `/` | Focus active search input across Report, Catalog/Estimator, or Data prices |
@@ -98,6 +97,6 @@ npm run preview      # synthetic UI server at http://127.0.0.1:18765 (?width=320
 npm run package      # deterministic ZIP in downloads/
 ```
 
-**Verified checks (2.0.4):** `npm run build` / `python build.py`, `node scripts/audit-runtime.mjs` (28 JS files), `npm test` (294 synthetic extension/DOM tests), `npm run test:reference` (10 reference analyzer test files), `npm run package` (`WEAVY-CREDITS-2.0.4.zip` SHA-256 `3c1c2ab8d188d66343587b63ac281b290bf1f1e7d31377feb87da7e4a386433c` + `SHA256SUMS`), and live headless Chrome CDP verification across `320×568`, `390×600`, `460×800`, `800×600`, and `1440×900` in Dark/Light themes plus `320×600 font=36` across all 4 tabs (`0 px` horizontal overflow, zero protruding elements, zero console/network errors, clamped Command Palette / Model Picker / scrollbar-free Color Popover bounds). Authenticated live Weavy billing remains outside local synthetic verification. See [testing notes](docs/TESTING.md) and [project guidance](AGENTS.md).
+See [the 2.1.0 test record](docs/TESTING.md) for reproduction steps, browser coverage and limitations.
 
 Maintained by [NasaatR](https://github.com/NasaatR). Made by Nasaat. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
