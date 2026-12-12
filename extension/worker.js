@@ -116,7 +116,18 @@ async function route(m,sender,receivedAt){
  else if(m.type==='restore'){const incoming=validateBackup(m.backup);addRuns(s,Object.values(incoming.runs));s.files={...s.files,...incoming.files};undoPoint(s);s.modelAssignments=m.replaceSettings?incoming.modelAssignments:{...s.modelAssignments,...incoming.modelAssignments};if(m.replaceSettings){s.settings=incoming.settings;s.rates=incoming.rates;s.mappings=incoming.mappings;s.profiles=incoming.profiles;}s.sets=[...s.sets,...incoming.sets.filter(x=>!s.sets.some(y=>y.id===x.id))];s.budgets={...s.budgets,...incoming.budgets};if(m.backup.native){const n=m.backup.native;ingestNative(s,{files:[],nodes:Object.values(n.nodes||{}),runs:Object.values(n.pending||{}),saved:Object.values(n.saved||{}),prices:Object.values(n.prices||{}),menuPrices:Object.values(n.menuPrices||{}),batches:Object.values(n.batches||{}),modelShapes:n.modelShapes||[],accountPrices:Object.values(n.accountPrices||{})});}}
  else if(m.type==='undo'||m.type==='redo'){const from=m.type==='undo'?s.undo:s.redo,to=m.type==='undo'?s.redo:s.undo;if(from.length){to.push(undoSnapshot(s));if(to.length>20)to.splice(0,to.length-20);Object.assign(s,from.pop());}}
  else if(m.type==='set'){if(!Array.isArray(m.files))throw Error('Ожидается список файлов');s.sets.push({id:crypto.randomUUID(),name:text(m.name,60)||'Набор',files:m.files.filter(k=>typeof k==='string'&&s.files[k])});}
- else if(m.type==='budget'){if(!Array.isArray(m.files))throw Error('Ожидается список файлов');const k=key(...[...m.files].filter(x=>typeof x==='string').sort());const amount=number(m.amount);if(m.amount!==null&&amount===null)throw Error('Некорректный бюджет');if(amount===null)delete s.budgets[k];else s.budgets[k]=Object.is(amount,-0)?0:amount;}
+ else if(m.type==='budget'){
+  if(!Array.isArray(m.files) || !m.files.length || m.files.some(k=>typeof k!=='string'||!Object.hasOwn(s.files,k)))
+   throw Error('Выберите существующий проект.');
+  const k=key(...new Set(m.files.slice().sort()));
+  if(k.length>10000)throw Error('Слишком много проектов для общего бюджета.');
+  if(Object.hasOwn(m,'expected') && m.expected!==(s.budgets[k]??null))
+   throw Error('Бюджет изменён в другом окне. Сверьте значение перед повторным сохранением.');
+  const amount=number(m.amount);
+  if(m.amount!==null&&amount===null)throw Error('Некорректный бюджет');
+  if(amount===null)delete s.budgets[k];
+  else s.budgets[k]=Object.is(amount,-0)?0:amount;
+ }
  else if(m.type==='bind'){
   const c=await context(m.tabId);if(!c||!s.files[m.fileKey])throw Error('Откройте файл Weavy в исходной вкладке');s.files[m.fileKey].url=c.url;await chrome.storage.session.set({['tab:'+m.tabId]:{...c,fileKey:m.fileKey}});
  }

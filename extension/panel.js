@@ -1,3 +1,4 @@
+import {tr, settingsLanguage, setSettingsLanguage, languagePicker} from './settings-language.js';
 import {creditSum, affordableUnits} from './credit-values.js';
 import {appearanceSections, applyPageAppearance} from './appearance-ui.js';
 import {
@@ -64,7 +65,9 @@ import {
 import {SCOPES, scopeOf, inScope, sessionTrend} from './session.js';
 import {scopeBar, pitchBar, tabBreakdown, sessionNote, reportKey} from './report-actions.js';
 import {buildPitch, buildPlanPitch, downloadPitch} from './pitch.js';
-import {paceView, spendLabel} from './pace-view.js';
+import {paceView, spendLabel, budgetLabel} from './pace-view.js';
+import {budgetAlert, projectAlerts} from './budget.js';
+import {readAmount} from './credit-values.js';
 const $ = s => document.querySelector(s), main = $('#main'), navButtons = [...document.querySelectorAll('[data-view]')];
 let state, context, tabId = Number(new URLSearchParams(location.search).get('tab')) || null;
 let view = new URLSearchParams(location.search).get('view') || 'report';
@@ -310,8 +313,12 @@ function render() {
   const focus = preserve ? document.activeElement : null;
   const action = focus?.dataset?.reportAction;
   const editing = focus?.name === 'filter' && main.contains(focus);
-  const expanded = preserve ? [...main.querySelectorAll('.pace-info[open],.session-detail[open]')].map(n=>n.className) : [];
+  const expanded = preserve ? [...main.querySelectorAll('.pace-info[open],.session-detail[open],.cap-editor[open]')].map(n=>n.className) : [];
   main.dataset.viewName = view;
+  main.lang = view === 'settings' ? settingsLanguage() : 'ru';
+  const settingsTab = navButtons.find(b => b.dataset.view === 'settings');
+  settingsTab.lang = settingsLanguage();
+  settingsTab.textContent = tr('Настройки', 'Settings');
   main.replaceChildren();
   if (view === 'settings') renderSettings();
   else if (view === 'catalog') renderCatalog();
@@ -322,6 +329,11 @@ function render() {
     if(node)node.open=true;
   }
   if(action)main.querySelector('[data-report-action="'+action+'"]')?.focus?.({preventScroll:true});
+  if(focus?.name==='budget' && focus.dataset.scope===main.querySelector('[name=budget]')?.dataset.scope){
+    const target=main.querySelector('[name=budget]');
+    target.focus?.({preventScroll:true});
+    target.setSelectionRange?.(focus.selectionStart,focus.selectionEnd);
+  }
   if(editing){
     const search=main.querySelector('[name=filter]');
     search?.focus?.({preventScroll:true});
@@ -368,7 +380,7 @@ function exportPitch(format) {
     const {sum}=periodSummary();
     const pitch=buildPitch(sum.rows,moneySettings(),{scope:reportScope,period:periodFilter,mappings:state.mappings});
     downloadPitch(pitch,format);
-    toast('Смета '+(format==='md'?'Markdown':'CSV')+' · '+pitch.models.length+' мод. · без имён и ID');
+    toast('Смета '+(format==='md'?'Markdown':format.toUpperCase())+' · '+pitch.models.length+' мод. · без имён и ID');
   } catch(e) { toast(e.message,'error'); }
 }
 const moneySettings = () => effectiveMoneySettings(state.settings, workspaceIds(), state.native?.accountPrices || {});
@@ -384,50 +396,21 @@ function moneyBlock(value, maxValue = null, ms = moneySettings()) {
   );
 }
 
-function renderBudgetMeter(budget, sum, ms, titlePrefix = 'Бюджет') {
-  const alertPct = state.settings.budgetAlertPercent ?? 80;
-  const spent = reportTotal(sum);
-  if(spent===null)return el('div',{class:'budget small is-warn'},
-    el('strong',{},titlePrefix+' '+fmt(budget)+' кр.'),el('p',{},'Недостаточно данных для расчёта остатка.'));
-  const maxSpent = creditSum(sum.actual,sum.estimateMax);
-  const pct = budget > 0 ? Math.round(spent / budget * 100) : (spent > 0 ? 100 : 0);
-  const fillWidth = Math.min(100, Math.max(0, pct));
-
-  let tone = 'ok', statusText = 'В рамках доступной истории';
-  if (sum.actual > budget) {
-    tone = 'over';
-    statusText = `Превышен по факту на ${fmt(sum.actual - budget)} кр.`;
-  } else if (spent > budget) {
-    tone = 'over';
-    statusText = `Превышен с учётом оценки (+${fmt(spent - budget)} кр.)`;
-  } else if (maxSpent > budget) {
-    tone = 'warn';
-    statusText = `Верхняя граница (${fmt(maxSpent)} кр.) превышает бюджет`;
-  } else if (budget===spent) {
-    tone='warn'; statusText='Бюджет исчерпан';
-  } else if (spent * 100 >= budget * alertPct) {
-    tone = 'warn';
-    statusText = `Достигнут порог ${alertPct}% (${pct}%)`;
-  } else {
-    const rest = Math.max(0, budget - spent);
-    const restMoney = money(rest, ms);
-    statusText = `✓ Остаток ≈ ${fmt(rest)} кр.` + (restMoney.usd != null ? ` (${fmt(restMoney.usd)} USD)` : '') + ' · история неполная';
-  }
-
-  return el(
-    'div',
-    { class: `budget small is-${tone}` },
-    el(
-      'div',
-      { class: 'budget-head' },
-      el('strong', {}, `${titlePrefix} ${fmt(budget)} кр.`),
-      el('span', { class: 'budget-pct' }, `${pct}%`)
+function renderBudgetMeter(alert, titlePrefix, ms) {
+  const {cap, spent, fill, level, estimate, unknown, reason, remaining}=alert;
+  const equivalent = ms && reason==='safe' ? money(remaining,ms).usd : null;
+  const status = budgetLabel(alert) + (equivalent!=null ? ' · ≈ '+fmt(equivalent)+' USD' : '') +
+    (unknown && reason!=='partial'?' · без цены '+unknown:'');
+  const label = (estimate?'≈ ':'')+fmt(spent)+' / '+fmt(cap)+' кр.';
+  return el('div', {class:'budget small is-'+level,'data-level':level,role:'status'},
+    el('div',{class:'budget-head'},
+      el('strong',{title:titlePrefix},middleTruncate(titlePrefix,52)),
+      el('span',{class:'budget-pct'},spent===null?'Лимит '+fmt(cap)+' кр.':label)
     ),
-    el('div', { class: 'budget-bar', role: 'progressbar', 'aria-valuenow': String(fillWidth), 'aria-valuemin': '0', 'aria-valuemax': '100' },
-      el('i', { style: `width:${fillWidth}%` })
-    ),
-    el('p', { class: 'budget-status' }, statusText + (sum.unknown ? ' · без цены ' + sum.unknown : ''))
-  );
+    fill===null?null:el('div',{class:'budget-bar',role:'progressbar','aria-label':titlePrefix,
+      'aria-valuenow':String(fill),'aria-valuemin':'0','aria-valuemax':'100','aria-valuetext':label},
+      el('i',{style:'width:'+fill+'%'})),
+    el('p',{class:'budget-status'},status));
 }
 
 function dailySpendBreakdown(sum, ms) {
@@ -547,7 +530,7 @@ function renderReport() {
           }
         }, '× Сбросить период')] : [])
       ));
-      if (pace.week.runs) hero.append(paceView(pace));
+      if (pace.month.runs || pace.priorMonth.runs) hero.append(paceView(pace,null,state.settings.budgetAlertPercent));
     } else if (periodFilter !== 'all') {
       hero.append(el('div', { class: 'pace-strip' },
         el('button', {
@@ -571,8 +554,19 @@ function renderReport() {
   if (sum.unknown) hero.append(el('p', { class: 'warn small' }, sum.unknown + ' записей без оценки. Итог может быть выше.'));
   if (history && !sum.total) hero.append(el('p', { class: 'muted small' }, periodFilter === 'all' ? 'Нет данных о запусках. Это не означает нулевой расход.' : 'За выбранный период запусков не найдено.'));
 
-  const budgetKey = key(...[...selected].sort()), budget = state.budgets[budgetKey];
-  if (budget !== undefined) hero.append(renderBudgetMeter(budget, allSum, ms, history && periodFilter === 'all' ? 'Бюджет' : 'Бюджет (всего)'));
+  if (selected.size) {
+    const {budgetAlertPercent:threshold}=state.settings;
+    const cap=state.budgets[key(...[...selected].sort())];
+    const current=budgetAlert(cap,allSum,threshold);
+    const group=selected.size>1;
+    if(current)hero.append(renderBudgetMeter(current,(group?'Бюджет набора':'Бюджет проекта')+
+      (history && periodFilter==='all'?'':' · всего'),ms));
+    if(group)for(const alert of projectAlerts(selected,state.budgets,allSum.rows,threshold)){
+      const f=state.files[alert.fk];
+      hero.append(renderBudgetMeter(alert,(f?.name||'Проект')+' · '+f?.workspaceId));
+    }
+    hero.append(budgetEditor());
+  }
 
   hero.append(el('p', { class: 'small muted' }, (ms.creditSource || CREDIT_PLANS.find(p => p.id === state.settings.creditPlan)?.name || 'Своя цена кредита') + ' · курс ' + (state.settings.fxMode === 'auto' ? 'ЦБ на ' + state.settings.fxDate : 'задан вручную')));
   main.append(hero);
@@ -686,7 +680,7 @@ function renderReport() {
   main.append(el(
     'details',
     {},
-    el('summary', {}, 'Экспорт, снимок и бюджет'),
+    el('summary', {}, 'Экспорт и снимок'),
     el('p',{class:'small muted'},'Файлы для внутренней работы могут содержать ID и названия. Для клиента используйте «Смета по моделям» под итогом.'),
     actions(
       btn('Скачать проверку расчёта', exportPricingAudit),
@@ -699,8 +693,7 @@ function renderReport() {
         effectiveMoney: moneySettings(), catalogVersion: CATALOG_VERSION, rates: state.rates,
         mappings: state.mappings, modelAssignments: state.modelAssignments, summary: sum, coverage: 'partial'
       }))
-    ),
-    budgetEditor(budget)
+    )
   ));
 }
 
@@ -944,25 +937,78 @@ function saveSet() {
   name.focus?.();
 }
 
-function budgetEditor(value) {
-  const i = input('budget', value, 'number', { min: 0, step: 'any', placeholder: 'Не задан' });
-  return el('div', {}, field('Бюджет выбранных файлов, кредиты', i), actions(
-    btn('Сохранить бюджет', () => {
-      if (i.value.trim() !== '') {
-        const n = Number(i.value.replace(',', '.'));
-        if (!Number.isFinite(n) || n < 0) {
-          i.setAttribute('aria-invalid', 'true');
-          toast('Бюджет должен быть неотрицательным числом.', 'error');
-          return;
-        }
-        i.removeAttribute('aria-invalid');
-        return mutate({ type: 'budget', files: [...selected], amount: n });
+const capDrafts=new Map();
+let capTarget;
+function budgetEditor() {
+  const files=[...selected].sort();
+  const groupKey=key(...files);
+  const editor=el('details',{class:'cap-editor'},
+    el('summary',{},files.length>1?'Лимиты проектов и набора':'Лимит проекта'),
+    el('p',{class:'small muted'},'По всей сохранённой истории. Предупреждение от '+fmt(state.settings.budgetAlertPercent)+'%, красный индикатор от 100%. Лимит не блокирует генерацию.'));
+  const targets=new Map([[groupKey,files]]);
+  if(files.length>1){
+    const pick=el('select',{'aria-label':'Применить лимит к'},
+      el('option',{value:groupKey},'Весь набор · '+files.length));
+    for(const fk of files){
+      const f=state.files[fk];
+      targets.set(key(fk),[fk]);
+      pick.append(el('option',{value:key(fk)},(f.name||'Проект')+' · '+f.workspaceId));
+    }
+    if(!targets.has(capTarget))capTarget=groupKey;
+    pick.value=capTarget;
+    pick.addEventListener('change',()=>{capTarget=pick.value;paint();});
+    editor.append(field('Лимит для',pick));
+  } else capTarget=groupKey;
+  const form=el('div');
+  editor.append(form);
+  function paint(){
+    const scope=capTarget;
+    const saved=state.budgets[scope]??null;
+    const draft=capDrafts.get(scope);
+    const expected=draft?draft.expected:saved;
+    const amount=input('budget',draft?.value??saved,'text',{inputmode:'decimal',maxlength:80,placeholder:'Не задан','data-scope':scope});
+    amount.addEventListener('input',()=>{
+      capDrafts.set(scope,{expected,value:amount.value});
+      amount.removeAttribute('aria-invalid');
+    });
+    let pending=false;
+    const commit=async value=>{
+      if(pending)return;
+      if(expected!==saved)throw Error('Сначала сверьте изменённый лимит и сбросьте черновик.');
+      pending=true;
+      amount.disabled=true;
+      const revision=capDrafts.get(scope);
+      try {
+        await rpc({type:'budget',files:targets.get(scope),amount:value,expected});
+        if(capDrafts.get(scope)===revision)capDrafts.delete(scope);
+        await load();
+        toast(value===null?'Бюджет снят':'Бюджет сохранён');
+      } finally {
+        pending=false;
+        amount.disabled=false;
       }
-      i.removeAttribute('aria-invalid');
-      return mutate({ type: 'budget', files: [...selected], amount: null });
-    }, 'primary'),
-    ...(value !== undefined ? [btn('Убрать бюджет', () => mutate({ type: 'budget', files: [...selected], amount: null }))] : [])
-  ));
+    };
+    const save=btn('Сохранить бюджет',()=>{
+      const n=readAmount(amount.value);
+      if(n===null){
+        amount.setAttribute('aria-invalid','true');
+        toast('Введите сумму от нуля. Для снятия лимита нажмите «Убрать бюджет».','error');
+        return;
+      }
+      return commit(n);
+    },'primary');
+    amount.addEventListener('keydown',e=>{
+      if(!e.isComposing && ['Enter','NumpadEnter'].includes(e.code)){e.preventDefault();save.click();}
+    });
+    const children=[field('Бюджет, кредиты',amount)];
+    if(expected!==saved)children.push(el('p',{class:'small',role:'status'},
+      'Лимит изменён в другом окне. Сейчас '+(saved===null?'не задан':fmt(saved)+' кр.')+'. Черновик сохранён.'));
+    children.push(actions(save,saved!==null?btn('Убрать бюджет',()=>commit(null)):null,
+      btn('Сбросить ввод',()=>{capDrafts.delete(scope);paint();form.querySelector('input').focus();})));
+    form.replaceChildren(...children);
+  }
+  paint();
+  return editor;
 }
 
 function sortControl(value, change, options = [['unresolved', 'Сначала без тарифа'], ['name', 'Название · А–Я'], ['name-desc', 'Название · Я–А'], ['amount', 'Сначала дороже'], ['date', 'Сначала новые']]) {
@@ -1344,7 +1390,7 @@ function estimatorSection(allModels, ms) {
       pitchBar(format=>{
         try {
           downloadPitch(buildPlanPitch(planItems,ms,state.mappings),format);
-          copyStatus.textContent='Предварительная смета · '+(format==='md'?'Markdown':'CSV');
+          copyStatus.textContent='Предварительная смета · '+(format==='md'?'Markdown':format.toUpperCase());
         } catch(e) { toast(e.message,'error'); }
       }),
       el('div', { class: 'preset-save-row' }, tplName, saveTplBtn),
@@ -1601,17 +1647,19 @@ function renderSettings() {
 
   main.append(el(
     'nav',
-    { class: 'settings-links', 'aria-label': 'Разделы настроек' },
+    { class: 'settings-links', 'aria-label': tr('Разделы настроек', 'Settings sections') },
     ...[
-      ['general-settings', 'Основное'],
-      ['dock-appearance', 'Оформление панели'],
-      ['page-appearance', 'Оформление страницы'],
-      ['backup-settings', 'Резервная копия'],
-      ['rates-settings', 'Мои тарифы']
+      ['general-settings', tr('Основное', 'General')],
+      ['settings-budget', tr('Бюджет', 'Budget')],
+      ['settings-money', tr('Валюта', 'Currency')],
+      ['dock-appearance', tr('Виджет', 'Widget')],
+      ['page-appearance', tr('Страница', 'Page')],
+      ['backup-settings', tr('Копия', 'Backup')],
+      ['rates-settings', tr('Мои тарифы', 'My rates')]
     ].map(([id, label]) => el('a', { href: '#' + id }, label))
   ));
 
-  const generalStatus = el('p', { class: 'appearance-status', role: 'status', 'aria-live': 'polite' }, 'Изменения основных настроек сохраняются автоматически.');
+  const generalStatus = el('p', { class: 'appearance-status', role: 'status', 'aria-live': 'polite' }, tr('Изменения основных настроек сохраняются автоматически.', 'Changes save automatically.'));
 
   let scheduled = {};
   const commitPatch = async patch => {
@@ -1622,7 +1670,7 @@ function renderSettings() {
     Object.assign(draft,toSend);
     const seq=++saveSeq;
     generalStatus.dataset.state='saving';
-    generalStatus.textContent='Сохранение…';
+    generalStatus.textContent=tr('Сохранение…', 'Saving…');
     try {
       // Dispatch immediately, including pagehide. The worker serializes writes.
       await rpc({type:'settings',settings:toSend});
@@ -1633,13 +1681,13 @@ function renderSettings() {
       Object.assign(state.settings,cleanSettings({...state.settings,...applied}));
       if(seq===saveSeq&&!saveTimer&&!Object.keys(scheduled).length){
         generalStatus.dataset.state='ok';
-        generalStatus.textContent='✓ Сохранено';
+        generalStatus.textContent=tr('✓ Сохранено', '✓ Saved');
       }
       return true;
     } catch(e) {
       for(const [k,v] of Object.entries(toSend))if(draft[k]===v)scheduled[k]=v;
       generalStatus.dataset.state='error';
-      generalStatus.textContent='Ошибка сохранения — '+e.message;
+      generalStatus.textContent=tr('Ошибка сохранения — ', 'Could not save — ')+e.message;
       return false;
     }
   };
@@ -1648,7 +1696,7 @@ function renderSettings() {
     Object.assign(scheduled,patch);
     Object.assign(draft,patch);
     generalStatus.dataset.state='dirty';
-    generalStatus.textContent='Есть несохранённые изменения…';
+    generalStatus.textContent=tr('Есть несохранённые изменения…', 'Unsaved changes…');
     clearTimeout(saveTimer);
     saveTimer=setTimeout(()=>commitPatch({}),280);
   };
@@ -1660,7 +1708,7 @@ function renderSettings() {
   const getGeneralDefault = key => s.userDefaults?.general?.[key] ?? DEFAULTS[key];
 
   const copyAll = copySettingsControl({
-    label: 'Копировать настройки',
+    label: tr('Копировать настройки', 'Copy settings'),
     scope: 'all',
     getSettings: () => ({ ...state.settings, ...draft, appearance: appearanceDraft }),
     getStatus: () => (Object.keys(draft).length || document.querySelector('.appearance-status:is([data-state=saving],[data-state=dirty],[data-state=error])') ? 'pending' : 'saved'),
@@ -1669,7 +1717,7 @@ function renderSettings() {
 
   copyAll.button.dataset.snapshotAction='copy';
   copyAll.button.setAttribute('aria-keyshortcuts','P');
-  copyAll.button.title='Копировать снимок (P)';
+  copyAll.button.title=tr('Копировать снимок (P)', 'Copy snapshot (P)');
   let snapshotBaseline;
   const applySettings = async patch => {
     const expected=Object.fromEntries(Object.keys(patch).map(k=>[k,snapshotBaseline[k]]));
@@ -1681,7 +1729,7 @@ function renderSettings() {
       ...(parsed.appearance ? { appearance: parsed.appearance } : {})
     };
     await applySettings(patch);
-    toast('Снимок настроек применён.');
+    toast(tr('Снимок настроек применён.', 'Snapshot applied.'));
   };
 
   const openSnapshot = triggerBtn => {
@@ -1696,29 +1744,29 @@ function renderSettings() {
       onPromoteDefaults: async parsed => {
         const userDefaults = promoteToUserDefaults(snapshotBaseline, parsed);
         await applySettings({...(parsed.general||{}),...(parsed.appearance?{appearance:parsed.appearance}:{}),userDefaults});
-        toast('Снимок применён и сохранён как ваши настройки по умолчанию.');
+        toast(tr('Снимок применён и сохранён как ваши настройки по умолчанию.', 'Applied and saved as your defaults.'));
       },
       onSavePreset: async (name, app) => {
         const nextPreset = { id: 'custom-' + crypto.randomUUID(), name, values: app };
         const customPresets = [...(state.settings.customPresets || []), nextPreset].slice(-20);
         await applySettings({customPresets,appearance:app});
-        toast(`Пресет «${name}» сохранён.`);
+        toast(tr(`Пресет «${name}» сохранён.`, `Saved preset “${name}”.`));
       }
     });
   };
-  const pasteBtn = btn('Вставить / импорт', () => openSnapshot(pasteBtn));
+  const pasteBtn = btn(tr('Вставить / импорт', 'Paste / import'), () => openSnapshot(pasteBtn));
   pasteBtn.dataset.snapshotAction='import';
   pasteBtn.setAttribute('aria-keyshortcuts','I');
-  pasteBtn.title='Импорт снимка с просмотром изменений (I)';
-  const promoteCurrentBtn = btn('Сделать моими по умолчанию', async () => {
+  pasteBtn.title=tr('Импорт снимка с просмотром изменений (I)', 'Review and import a snapshot (I)');
+  const promoteCurrentBtn = btn(tr('Сделать моими по умолчанию', 'Save as defaults'), async () => {
     const snapshotSource = { ...state.settings, ...draft, appearance: appearanceDraft };
     flushPendingSettings();
     const userDefaults = promoteToUserDefaults(snapshotSource);
     await mutate({ type: 'settings', settings: { userDefaults } });
-    toast('Текущие настройки и оформление сохранены как «Мои по умолчанию».');
+    toast(tr('Текущие настройки и оформление сохранены как «Мои по умолчанию».', 'Current settings and appearance saved as your defaults.'));
   });
 
-  const resetGeneralBtn = btn('Сбросить основные', async () => {
+  const resetGeneralBtn = btn(tr('Сбросить основные', 'Reset general'), async () => {
     const base = s.userDefaults?.general || {};
     const patch = {
       title: base.title ?? DEFAULTS.title,
@@ -1735,7 +1783,7 @@ function renderSettings() {
       showPreview: base.showPreview ?? DEFAULTS.showPreview
     };
     await mutate({ type: 'settings', settings: patch });
-    toast(s.userDefaults?.general ? 'Восстановлены ваши настройки по умолчанию.' : 'Восстановлены заводские настройки.');
+    toast(s.userDefaults?.general ? tr('Восстановлены ваши настройки по умолчанию.', 'Your defaults restored.') : tr('Восстановлены заводские настройки.', 'Factory settings restored.'));
   });
 
   const titleInput = input('title', s.title, 'text', { maxlength: 48 });
@@ -1749,7 +1797,7 @@ function renderSettings() {
 
   const fontSizeCtrl = sliderWithInput({
     name: 'fontSize',
-    label: 'Размер текста',
+    label: tr('Размер текста', 'Text size'),
     value: s.fontSize,
     getDefault: () => getGeneralDefault('fontSize'),
     railMin: 12,
@@ -1776,7 +1824,7 @@ function renderSettings() {
 
   const panelScaleCtrl = sliderWithInput({
     name: 'panelScale',
-    label: 'Масштаб панели',
+    label: tr('Масштаб панели', 'Widget scale'),
     value: s.panelScale,
     getDefault: () => getGeneralDefault('panelScale'),
     railMin: 0.6,
@@ -1792,7 +1840,7 @@ function renderSettings() {
 
   const budgetAlertCtrl = sliderWithInput({
     name: 'budgetAlertPercent',
-    label: 'Порог предупреждения бюджета',
+    label: tr('Порог предупреждения бюджета', 'Budget warning threshold'),
     value: s.budgetAlertPercent ?? 80,
     getDefault: () => getGeneralDefault('budgetAlertPercent'),
     railMin: 50,
@@ -1812,12 +1860,12 @@ function renderSettings() {
   });
 
   const switchControls = [
-    ['dock', 'Показывать панель в Weavy', 'Плавающий виджет поверх app.weavy.ai'],
-    ['showCredits', 'Показывать кредиты на панели', ''],
-    ['showUsd', 'Показывать сумму в USD', ''],
-    ['showRub', 'Показывать сумму в RUB', ''],
-    ['autoFollow', 'Следовать за открытым файлом', 'Автоматически переключать отчёт на активный проект'],
-    ['showPreview', 'Показывать предварительную цену на кнопке', 'Только если Weavy явно выводит её в подписи кнопки']
+    ['dock', tr('Показывать панель в Weavy', 'Show widget in Weavy'), tr('Плавающий виджет поверх app.weavy.ai', 'Floating widget on app.weavy.ai')],
+    ['showCredits', tr('Показывать кредиты на панели', 'Show credits in widget'), ''],
+    ['showUsd', tr('Показывать сумму в USD', 'Show USD'), ''],
+    ['showRub', tr('Показывать сумму в RUB', 'Show RUB'), ''],
+    ['autoFollow', tr('Следовать за открытым файлом', 'Follow active file'), tr('Автоматически переключать отчёт на активный проект', 'Switch the report to the active project')],
+    ['showPreview', tr('Показывать предварительную цену на кнопке', 'Show a price preview on the button'), tr('Только если Weavy явно выводит её в подписи кнопки', 'Only when Weavy includes a price in the button label')]
   ].map(([k, label, hint]) => switchControl({
     name: k,
     label,
@@ -1826,34 +1874,58 @@ function renderSettings() {
     onChange: checked => commitPatch({ [k]: checked })
   }));
 
+  const language = languagePicker(next => {
+    // Changing the labels must never discard an invalid or unacknowledged edit.
+    if (main.querySelector('[aria-invalid=true]') || copyAll.button.disabled ||
+        Object.keys(draft).length || main.querySelector('.appearance-status:is([data-state=saving],[data-state=dirty],[data-state=error])')) {
+      toast(tr('Сначала завершите изменения и дождитесь сохранения.', 'Finish your edits and wait for them to save.'));
+      return false;
+    }
+    const pack = [...form.querySelectorAll('[name=packagePrice],[name=packageCredits]')].map(n => [n.name, n.value]);
+    const opened = [...main.querySelectorAll('details')].map(d => d.open);
+    setSettingsLanguage(next);
+    render();
+    for (const [name, value] of pack) main.querySelector('[name=' + name + ']').value = value;
+    main.querySelectorAll('details').forEach((d,i) => { d.open = opened[i] || false; });
+    main.querySelector('.settings-language')?.focus?.({preventScroll:true});
+    return true;
+  });
   form.append(
-    el('h2', {}, 'Основные настройки'),
+    el('div', { class:'settings-heading' }, el('h2', {}, tr('Основные настройки', 'Settings')), language),
     el('div', { class: 'snapshot-bar' },
+      actions(copyAll.button, pasteBtn),
+      copyAll.status,
+      el('p', {class:'small muted'}, tr('В снимке только настройки и оформление. Проекты, лимиты и названия остаются здесь.',
+        'Snapshots include settings and appearance only. Projects, caps and names stay local.'))
+    ),
+    el('details', {class:'settings-defaults'},
+      el('summary', {}, tr('Значения по умолчанию и сброс', 'Defaults and reset')),
       actions(
-        copyAll.button,
-        pasteBtn,
         promoteCurrentBtn,
         resetGeneralBtn,
-        ...(s.userDefaults ? [btn('Сбросить в заводские', async () => {
+        ...(s.userDefaults ? [btn(tr('Сбросить в заводские', 'Factory reset'), async () => {
           await mutate({ type: 'settings', settings: { ...DEFAULTS, customPresets: state.settings.customPresets } });
-          toast('Восстановлены заводские настройки.');
+          toast(tr('Восстановлены заводские настройки.', 'Factory settings restored.'));
         })] : [])
-      ),
-      copyAll.status
+      )
     ),
     segmentedControl({
-      name:'theme',label:'Тема',value:s.theme,
-      options:[{value:'light',label:'Светлая'},{value:'dark',label:'Тёмная'},{value:'system',label:'Системная'}],
+      name:'theme',label:tr('Тема', 'Theme'),value:s.theme,
+      options:[{value:'light',label:tr('Светлая', 'Light')},{value:'dark',label:tr('Тёмная', 'Dark')},{value:'system',label:tr('Системная', 'System')}],
       onChange:theme=>changeTheme(theme)
     }).el,
-    field('Название расширения', titleInput),
+    field(tr('Название расширения', 'Extension title'), titleInput),
     el('div', { class: 'appearance-grid' }, fontSizeCtrl.el, panelScaleCtrl.el),
-    budgetAlertCtrl.el,
+    el('section', {id:'settings-budget'},
+      el('h3', {}, tr('Бюджет проекта', 'Project budget')),
+      budgetAlertCtrl.el,
+      el('p', {class:'small muted'}, tr('Лимит в кредитах задаётся в отчёте каждого проекта. Жёлтый сигнал появляется при достижении порога, красный — при достижении лимита.',
+        'Set a credit cap in each project report. Amber marks the warning threshold, red marks the cap.'))),
     moneyUi.el,
-    el('h3', { class: 'section' }, 'Переключатели интерфейса'),
+    el('h3', { class: 'section' }, tr('Переключатели интерфейса', 'Widget and report')),
     el('div', { class: 'switches-list' }, ...switchControls.map(sw => sw.el)),
     generalStatus,
-    actions(el('button', { type: 'submit', class: 'primary' }, 'Сохранить настройки'))
+    actions(el('button', { type: 'submit', class: 'primary' }, tr('Сохранить настройки', 'Save settings')))
   );
 
   form.onsubmit = async e => {
@@ -1865,12 +1937,12 @@ function renderSettings() {
     const rubVal = rawRub === '' ? null : Number(rawRub.replace(',', '.'));
     if (usdVal !== null && (!Number.isFinite(usdVal) || usdVal < 0)) {
       moneyUi.usdInput.setAttribute('aria-invalid', 'true');
-      toast('Цена 10 000 кредитов должна быть неотрицательным числом.', 'error');
+      toast(tr('Цена 10 000 кредитов должна быть неотрицательным числом.', 'The price of 10,000 credits must be zero or more.'), 'error');
       return;
     }
     if (rubVal !== null && (!Number.isFinite(rubVal) || rubVal < 0)) {
       moneyUi.rubInput.setAttribute('aria-invalid', 'true');
-      toast('Курс RUB/USD должен быть неотрицательным числом.', 'error');
+      toast(tr('Курс RUB/USD должен быть неотрицательным числом.', 'The RUB/USD exchange rate must be zero or more.'), 'error');
       return;
     }
     moneyUi.usdInput.removeAttribute('aria-invalid');
@@ -1887,7 +1959,7 @@ function renderSettings() {
     };
     for (const sw of switchControls) settings[sw.input.name] = sw.input.checked;
     try {
-      if(await commitPatch(settings))toast('Настройки сохранены.');
+      if(await commitPatch(settings))toast(tr('Настройки сохранены.', 'Settings saved.'));
     } catch (err) {
       toast(err.message);
     }
@@ -1909,25 +1981,27 @@ function renderSettings() {
         Object.assign(state.settings, cleanSettings({ ...state.settings, ...patch }));
       }
     }),
-    actions(btn('Отменить изменение', () => mutate({ type: 'undo' })), btn('Повторить', () => mutate({ type: 'redo' }))),
-    el('h3', { class: 'section', id: 'backup-settings' }, 'Резервная копия'),
+    actions(btn(tr('Отменить изменение', 'Undo'), () => mutate({ type: 'undo' })), btn(tr('Повторить', 'Redo'), () => mutate({ type: 'redo' }))),
+    el('h3', { class: 'section', id: 'backup-settings' }, tr('Резервная копия', 'Backup')),
+    el('p',{class:'small muted'},tr('Полная копия включает данные проектов. Для переноса только настроек используйте снимок.',
+      'The full backup includes project data. Use a snapshot to transfer settings only.')),
     actions(
-      btn('Сохранить резервную копию', () => download('weavy-credits-backup.json', state)),
-      btn('Восстановить из JSON', restore),
-      btn('Сбросить положение панели', () => mutate({ type: 'settings', settings: { position: null, dock: true } }))
+      btn(tr('Сохранить резервную копию', 'Save backup'), () => download('weavy-credits-backup.json', state)),
+      btn(tr('Восстановить из JSON', 'Restore from JSON'), restore),
+      btn(tr('Сбросить положение панели', 'Reset widget position'), () => mutate({ type: 'settings', settings: { position: null, dock: true } }))
     ),
-    el('h3', { class: 'section', id: 'rates-settings' }, 'Каталог тарифов'),
+    el('h3', { class: 'section', id: 'rates-settings' }, tr('Каталог тарифов', 'Rate catalog')),
     actions(
-      btn('Добавить тариф', () => openRate('')),
-      btn('Импорт каталога', importCatalog),
-      btn('Экспорт своих тарифов', () => download('weavy-credits-rates.json', { schema: 1, rates: state.rates })),
-      btn('Скачать встроенный каталог', () => download('weavy-credits-catalog.json', { version: CATALOG_VERSION, entries: catalogEntries() }))
+      btn(tr('Добавить тариф', 'Add a rate'), () => openRate('')),
+      btn(tr('Импорт каталога', 'Import catalog'), importCatalog),
+      btn(tr('Экспорт своих тарифов', 'Export my rates'), () => download('weavy-credits-rates.json', { schema: 1, rates: state.rates })),
+      btn(tr('Скачать встроенный каталог', 'Download built-in catalog'), () => download('weavy-credits-catalog.json', { version: CATALOG_VERSION, entries: catalogEntries() }))
     )
   );
   for (const r of [...state.rates].sort((a, b) => a.label.localeCompare(b.label, 'ru', { numeric: true }))) {
-    main.append(el('div', { class: 'row' }, el('div', { class: 'rowtitle' }, r.label), el('p', { class: 'small muted' }, r.model + ' · ' + fmt(r.rate) + ' кр. / ' + unitLabel(r.unit) + ' · с ' + date(r.validFrom)), actions(btn('Изменить', () => openCustom(r.model, r)), btn('Удалить', async () => { await mutate({ type: 'deleteRate', id: r.id }); toast('Тариф удалён. Можно отменить изменение.'); }))));
+    main.append(el('div', { class: 'row' }, el('div', { class: 'rowtitle' }, r.label), el('p', { class: 'small muted' }, r.model + ' · ' + fmt(r.rate) + ' кр. / ' + unitLabel(r.unit) + ' · с ' + date(r.validFrom)), actions(btn(tr('Изменить', 'Edit'), () => openCustom(r.model, r)), btn(tr('Удалить', 'Delete'), async () => { await mutate({ type: 'deleteRate', id: r.id }); toast(tr('Тариф удалён. Можно отменить изменение.', 'Rate removed. You can undo this change.')); }))));
   }
-  if (!state.rates.length) main.append(note('Встроенный каталог: ' + catalogEntries().length + ' моделей. Своих тарифов пока нет.'));
+  if (!state.rates.length) main.append(note(tr('Встроенный каталог: ', 'Built-in catalog · ') + catalogEntries().length + tr(' моделей. Своих тарифов пока нет.', ' models. No custom rates yet.')));
 }
 
 async function restore() {
@@ -2002,19 +2076,19 @@ function openRate(model) {
 }
 
 function moneyControls(s, { onChange } = {}) {
-  const box = el('section', {}, el('h3', {}, 'Цена кредита и курс'));
+  const box = el('section', {id:'settings-money'}, el('h3', {}, tr('Цена кредита и курс', 'Credit price and exchange rate')));
   const planCtrl = segmentedControl({
     name: 'creditPlan',
-    label: 'Тариф Weavy',
+    label: tr('Тариф Weavy', 'Weavy plan'),
     value: s.creditPlan || 'custom',
     layout: 'cards',
     options: CREDIT_PLANS.map(p => ({
       value: p.id,
-      label: planName(p.id),
-      hint: p.id === 'auto' ? 'Из аккаунта Weavy'
-        : p.id === 'custom' ? 'Свой пакет'
-          : p.id === 'starter' ? '$10 / 1 000 кр.'
-            : '$10 / 1 200 кр.'
+      label: tr(planName(p.id), ({auto:'Automatic',custom:'Custom'})[p.id] || planName(p.id)),
+      hint: p.id === 'auto' ? tr('Из аккаунта Weavy', 'From Weavy')
+        : p.id === 'custom' ? tr('Свой пакет', 'Custom pack')
+          : p.id === 'starter' ? tr('$10 / 1 000 кр.', '$10 / 1,000 cr.')
+            : tr('$10 / 1 200 кр.', '$10 / 1,200 cr.')
     })),
     onChange: val => {
       const p = CREDIT_PLANS.find(x => x.id === val);
@@ -2038,12 +2112,12 @@ function moneyControls(s, { onChange } = {}) {
 
   const fxCtrl = segmentedControl({
     name: 'fxMode',
-    label: 'Курс USD/RUB',
+    label: tr('Курс USD/RUB', 'USD/RUB rate'),
     value: s.fxMode || 'manual',
     layout: 'segmented',
     options: [
-      { value: 'auto', label: 'Курс ЦБ (авто)' },
-      { value: 'manual', label: 'Мой курс' }
+      { value: 'auto', label: tr('Курс ЦБ (авто)', 'Central bank (auto)') },
+      { value: 'manual', label: tr('Мой курс', 'Manual') }
     ],
     onChange: val => {
       info();
@@ -2068,14 +2142,14 @@ function moneyControls(s, { onChange } = {}) {
     const detected = moneyPlan(draft, workspaceIds(), state.native?.accountPrices || {});
     const price = effective.usdPer10k;
     noteBox.textContent = planVal === 'auto'
-      ? detected.source + (detected.detected ? ' · ' + planName(detected.detected) : ' · название плана не подтверждено')
+      ? tr(detected.source, detected.observedRate ? 'Weavy price' : detected.detected==='free' ? 'Top-ups unavailable' : 'Fallback Team price') + (detected.detected ? ' · ' + planName(detected.detected) : tr(' · название плана не подтверждено', ' · unconfirmed plan'))
       : planVal === 'custom'
-        ? 'Укажите цену пакета и число кредитов — пересчёт выполнится автоматически.'
-        : 'Цена пополнения ' + planName(planVal) + '. Кредиты подписки могут иметь другую стоимость.';
+        ? tr('Укажите цену пакета и число кредитов — пересчёт выполнится автоматически.', 'Enter the package price and its credit count for automatic conversion.')
+        : tr('Цена пополнения ', 'Top-up price for ') + planName(planVal) + tr('. Кредиты подписки могут иметь другую стоимость.', '. Subscription credits may have a different price.');
     packagePrice.disabled = packageCredits.disabled = planVal !== 'custom';
     preview.replaceChildren(
-      el('strong', {}, price == null ? 'Денежная цена не определена' : '1 000 кр. = ' + fmt(price / 10) + ' USD' + (draft.rubPerUsd != null ? ' / ' + fmt(price / 10 * draft.rubPerUsd) + ' RUB' : '')),
-      el('p', { class: 'small muted' }, 'Цена кредита: ' + (price == null ? '—' : fmt(price / 10000, 6) + ' USD') + '. Изменение тарифа не меняет расход в кредитах.')
+      el('strong', {}, price == null ? tr('Денежная цена не определена', 'No money value available') : tr('1 000 кр. = ', '1,000 cr. = ') + fmt(price / 10) + ' USD' + (draft.rubPerUsd != null ? ' / ' + fmt(price / 10 * draft.rubPerUsd) + ' RUB' : '')),
+      el('p', { class: 'small muted' }, tr('Цена кредита: ', 'Price per credit · ') + (price == null ? '—' : fmt(price / 10000, 6) + ' USD') + tr('. Изменение тарифа не меняет расход в кредитах.', '. Changing the plan keeps credit usage unchanged.'))
     );
   };
 
@@ -2090,7 +2164,7 @@ function moneyControls(s, { onChange } = {}) {
     const n = parseNumField(usd);
     if (n !== null && (!Number.isFinite(n) || n < 0)) {
       usd.setAttribute('aria-invalid', 'true');
-      toast('Цена 10 000 кредитов должна быть неотрицательным числом.', 'error');
+      toast(tr('Цена 10 000 кредитов должна быть неотрицательным числом.', 'The price of 10,000 credits must be zero or more.'), 'error');
       return;
     }
     usd.removeAttribute('aria-invalid');
@@ -2107,7 +2181,7 @@ function moneyControls(s, { onChange } = {}) {
     const n = parseNumField(rub);
     if (n !== null && (!Number.isFinite(n) || n < 0)) {
       rub.setAttribute('aria-invalid', 'true');
-      toast('Курс RUB/USD должен быть неотрицательным числом.', 'error');
+      toast(tr('Курс RUB/USD должен быть неотрицательным числом.', 'The RUB/USD exchange rate must be zero or more.'), 'error');
       return;
     }
     rub.removeAttribute('aria-invalid');
@@ -2141,21 +2215,21 @@ function moneyControls(s, { onChange } = {}) {
   box.append(
     planCtrl.el,
     noteBox,
-    el('div', { class: 'grid2' }, field('Цена вашего пакета, USD', packagePrice), field('Кредитов в пакете', packageCredits)),
+    el('div', { class: 'grid2' }, field(tr('Цена вашего пакета, USD', 'Pack price, USD'), packagePrice), field(tr('Кредитов в пакете', 'Credits per pack'), packageCredits)),
     preview,
-    el('details', {}, el('summary', {}, 'Точная цена за 10 000 кредитов'), field('Цена 10 000 кредитов, USD', usd)),
+    el('details', {}, el('summary', {}, tr('Точная цена за 10 000 кредитов', 'Exact price per 10,000 credits')), field(tr('Цена 10 000 кредитов, USD', 'Price per 10,000 credits, USD'), usd)),
     fxCtrl.el,
     field('1 USD = … RUB', rub),
-    el('p', { class: 'small muted' }, 'Курс ЦБ на ' + (s.fxDate || 'неизвестную дату') + '. При ошибке обновления остаётся последний полученный курс.'),
-    btn('Обновить курс ЦБ', async () => {
+    el('p', { class: 'small muted' }, tr('Курс ЦБ на ', 'Central bank rate as of ') + (s.fxDate || tr('неизвестную дату', 'unknown date')) + tr('. При ошибке обновления остаётся последний полученный курс.', '. If the update fails, the last rate stays in use.')),
+    btn(tr('Обновить курс ЦБ', 'Refresh exchange rate'), async () => {
       await rpc({ type: 'refreshFx' });
       await load(false);
       rub.value = String(state.settings.rubPerUsd);
       fxCtrl.setValue('auto');
       info();
-      toast('Курс ЦБ обновлён.');
+      toast(tr('Курс ЦБ обновлён.', 'Exchange rate updated.'));
     }),
-    el('p', { class: 'small muted' }, el('a', { href: PLAN_REFERENCE.source, target: '_blank', rel: 'noreferrer' }, 'Официальные тарифы Weavy'), ' · проверено ' + PLAN_REFERENCE.checkedAt + '. Меняется цена расчёта в расширении, подписка Weavy остаётся прежней.')
+    el('p', { class: 'small muted' }, el('a', { href: PLAN_REFERENCE.source, target: '_blank', rel: 'noreferrer' }, tr('Официальные тарифы Weavy', 'Official Weavy pricing')), tr(' · проверено ', ' · checked ') + PLAN_REFERENCE.checkedAt + tr('. Меняется цена расчёта в расширении, подписка Weavy остаётся прежней.', '. Changes here apply only to cost calculations. Your Weavy subscription is unaffected.'))
   );
   return { el: box, usdInput: usd, rubInput: rub, planCtrl, fxCtrl };
 }
@@ -2324,7 +2398,7 @@ function buildPaletteCommands() {
     if (scope==='tab' && !session?.current) continue;
     cmds.push({id:'scope-'+scope,group:'Отчёт',title:SCOPES[scope]+' · выбранные проекты',shortcut,keywords:scope+' срез',run:()=>chooseScope(scope)});
   }
-  if (selected.size) for(const [format,shortcut,name] of [['md','M','Markdown'],['csv','X','CSV']]) {
+  if (selected.size) for(const [format,shortcut,name] of [['md','M','Markdown'],['csv','X','CSV'],['json','J','JSON']]) {
     cmds.push({id:'pitch-'+format,group:'Смета по моделям',title:'Скачать смету '+name,subtitle:SCOPES[reportScope]+' · без имён и ID',shortcut,keywords:'pitch export кп смета',run:()=>exportPitch(format)});
   }
 
@@ -2390,7 +2464,7 @@ function buildPaletteCommands() {
     { id: 'filter-unresolved', group: 'Фильтры отчёта', title: 'Показать запуски без точного расчёта', subtitle: 'Неоценённые и диапазоны', keywords: 'unknown unresolved уточнить без тарифа', run: () => { statusFilter = 'unresolved'; onlyUnknown = true; view = 'report'; render(); focusNav('report'); } },
     { id: 'act-copy-summary', group: 'Действия', title: 'Копировать сводку отчёта', subtitle: 'Текст с кредитами, USD и RUB', keywords: 'copy summary сводка', run: () => copySummary() },
     { id: 'act-audit', group: 'Действия', title: 'Скачать проверку расчёта (JSON)', subtitle: 'Полный аудит без приватных промптов', keywords: 'audit аудит проверка', run: () => exportPricingAudit() },
-    { id: 'act-import-snap', group: 'Действия', title: 'Вставить / импорт снимка настроек', subtitle: 'JSON diff и сохранение по умолчанию', keywords: 'snapshot import paste снимок импорт', run: () => { view = 'settings'; render(); [...document.querySelectorAll('button')].find(b => b.textContent === 'Вставить / импорт')?.click(); } },
+    { id: 'act-import-snap', group: 'Действия', title: 'Вставить / импорт снимка настроек', subtitle: 'JSON diff и сохранение по умолчанию', keywords: 'snapshot import paste снимок импорт', run: () => { view = 'settings'; render(); document.querySelector('[data-snapshot-action=import]')?.click(); } },
     { id: 'act-fx', group: 'Действия', title: 'Обновить курс ЦБ (USD/RUB)', keywords: 'fx cbr курс цб', run: () => rpc({ type: 'refreshFx' }).then(() => load()).then(() => toast('Курс ЦБ обновлён.')).catch(e => toast(e.message, 'error')) }
   );
 

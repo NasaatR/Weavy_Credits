@@ -59,3 +59,43 @@
 @media (prefers-reduced-motion:reduce) {
   .week-chart *, .report-scope *, .pitch-bar * { animation:none!important; transition:none!important; transform:none!important; }
 }
+
+/* The palette applies to cap state only. The surrounding UI inherits the
+   user's neutral appearance, including high contrast or system themes. */
+:root { --cap-ok: #50dc9a; --cap-warn: #ffc257; --cap-over: #ff8088; }
+:root.light { --cap-ok: #006c43; --cap-warn: #885000; --cap-over: #b51a36; }
+[data-level=ok], .budget.is-ok { --cap-color:var(--cap-ok); }
+[data-level=warn], .budget.is-warn { --cap-color:var(--cap-warn); }
+[data-level=over], .budget.is-over { --cap-color:var(--cap-over); }
+#budget .rail i, .budget[class] .budget-bar i { background:var(--cap-color); }
+#budget .spread { flex-wrap:wrap; gap:2px 6px; }
+#budget #percent, .budget[class] .budget-status { color:var(--cap-color); font-weight:600; }
+.budget[class] .budget-pct { color:var(--cap-color); background:transparent; padding:0; }
+.hero .cap-editor { margin:5px 0; border:0; box-shadow:none; padding:0; background:none; }
+.hero .cap-editor summary { font-size:var(--small); width:fit-content; padding:4px 0; min-height:28px; }
+.cap-editor input, .cap-editor select { max-width:100%; min-width:0; }
+.cap-editor input[aria-invalid=true] { outline:2px solid var(--cap-over); }
+
+.trend-head, .trend-legend, .trend-period { display:flex; align-items:center; gap:8px; }
+.trend-head, .trend-legend { flex-wrap:wrap; }
+.trend-period { gap:2px; padding:2px; background:var(--surface2,var(--bg)); border-radius:8px; }
+.trend-period button { background:transparent; padding:4px 6px; min-height:26px; border:0; font-size:12px; font-weight:600; line-height:1.2; border-radius:6px; }
+.trend-period button[aria-pressed=true]:not(:disabled) { background:var(--text); color:var(--bg); }
+.trend-period button:hover:not(:disabled) { transform:none; box-shadow:none; }
+.trend-head .runway-metrics { flex:1 1 152px; }
+.trend-legend { min-height:20px; margin-top:5px; font-size:var(--small); color:var(--muted); line-height:1.3; gap:4px 8px; }
+.trend-legend strong, .trend-change { color:var(--text); }
+.trend-change { margin-inline-start:auto; }
+.burn-prior { stroke:var(--muted); stroke-width:1.2; stroke-dasharray:3 4; }
+.burn-prior-dot { fill:var(--muted); stroke:none; }
+.burn-dot[data-level] { color:var(--cap-color); stroke:currentColor; }
+.week-chart .day-column small { white-space:nowrap; padding-top:0; }
+.week-chart .day-column { padding-top:min(15cqi,66px); }
+@container (max-width:295px) {
+  .trend-head .runway-metrics { gap:4px; }
+  .week-chart .day-column small { font-size:10px; white-space:normal; }
+}
+@media (forced-colors:active) {
+  .burn-dot[data-level] { color:CanvasText; }
+  #budget .rail i { background:Highlight; }
+}

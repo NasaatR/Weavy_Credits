@@ -1776,3 +1776,22 @@ input,select,textarea {accent-color:var(--accent)}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+
+/* Settings and import use the same semantic tones as the credit alerts. */
+.settings-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }
+.settings-heading h2 { margin:0; }
+.settings-heading .settings-language { width:auto; min-width:106px; min-height:32px; font-size:13px; padding-block:5px; }
+.settings-form .snapshot-bar { padding:0; border:0; background:none; }
+.settings-form .snapshot-bar .actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.snapshot-bar p { margin:6px 0; }
+.settings-defaults { padding:8px 10px; margin-bottom:12px; box-shadow:none; }
+.settings-defaults summary { font-size:var(--small); }
+.settings-form :is(#settings-money, #settings-budget) { margin-top:14px; border-top:1px solid var(--border); }
+.snapshot-dialog .snapshot-validation { overflow-wrap:anywhere; }
+.snapshot-dialog .snapshot-diff-list { max-height:26vh; overflow:auto; }
+.snapshot-dialog .preset-save-row { flex-wrap:wrap; }
+.snapshot-dialog .preset-save-row input { min-width:min(165px,100%); }
+.snapshot-dialog .preset-save-row button { max-width:100%; }
+.snapshot-dialog .snapshot-validation strong, .appearance-status[data-state=ok], .snapshot-copy-status[data-state=ok] { color:var(--cap-ok,var(--text)); }
+.snapshot-dialog .warn, .appearance-status[data-state=dirty] { color:var(--cap-warn,var(--text)); }
+.snapshot-dialog [role=alert], .appearance-status[data-state=error], .snapshot-copy-status[data-state=error] { color:var(--cap-over,var(--text)); }

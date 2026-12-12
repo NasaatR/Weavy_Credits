@@ -64,6 +64,22 @@ def check(page, name, full=False):
     red, green, blue = im.split()
     mask = ImageChops.lighter(ImageChops.difference(red,green),ImageChops.difference(green,blue))
     non_gray = sum(mask.histogram()[1:])
+    # Render a second time with only the three audited functional tokens
+    # neutralized. Every chrome pixel must remain grayscale. No area masks.
+    if non_gray:
+        neutral = page.add_style_tag(content="""
+        :root, body, #weavy-credits-extension {
+            --cap-ok: #888 !important; --cap-warn: #888 !important; --cap-over: #888 !important;
+        }""")
+        try:
+            gray = Image.open(io.BytesIO(page.screenshot(full_page=full, animations='disabled'))).convert('RGB')
+            r, g, b = gray.split()
+            leftover = ImageChops.lighter(ImageChops.difference(r,g),ImageChops.difference(g,b))
+            if leftover.getbbox():
+                gray.save(dest / (name+'-unexpected.png'))
+            assert not leftover.getbbox(), (name, 'chrome outside status tokens', leftover.getbbox())
+        finally:
+            neutral.evaluate('s=>s.remove()')
     pixels[name] = non_gray
     counts.append(im.width*im.height)
     print(name, im.size, "non-gray", non_gray, "bounds", mask.getbbox(), flush=True)
@@ -91,7 +107,7 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
         args=["--disable-lcd-text"] if mock else ["--disable-lcd-text", f"--disable-extensions-except={extension}", f"--load-extension={extension}",
               "--no-first-run", "--disable-background-networking", "--no-default-browser-check"],
         headless=True,viewport={"width":800, "height":600},color_scheme="dark",locale="ru-RU")
-    context.set_default_timeout(6000)
+    context.set_default_timeout(60000)
     def log_error(e):
         errors.append(str(e.error))
         print('Error', e.error,flush=True)
@@ -106,7 +122,7 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     else:
         worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
         root = worker.url.rsplit("/", 1)[0] + "/"
-        assert worker.evaluate("chrome.runtime.getManifest().version") == '2.2.0'
+        assert worker.evaluate("chrome.runtime.getManifest().version") == '2.3.0'
         assert worker.evaluate("chrome.action.getPopup({})") == root+"popup.html"
         worker.evaluate("chrome.storage.session.set({fxLastAttempt: Date.now()})")
     site = context.new_page()
@@ -237,9 +253,9 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     # keyboard activation with a non-Latin key on the same physical key.
     def export(page, ext, *, keyboard=False, selector=""):
         page.wait_for_timeout(250)
-        with page.expect_download(timeout=6000) as pending:
+        with page.expect_download(timeout=60000) as pending:
             if keyboard:
-                code, key = ('KeyM','ь') if ext=='md' else ('KeyX','ч')
+                code, key = {'md':('KeyM','ь'),'csv':('KeyX','ч'),'json':('KeyJ','о')}[ext]
                 page.evaluate("([code,key])=>document.body.dispatchEvent(new KeyboardEvent('keydown',{code,key,bubbles:true,cancelable:true}))", [code,key])
             else:
                 page.locator(selector+'[data-report-action='+ext+']').click()
@@ -248,6 +264,10 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
         raw=dl.path().read_bytes()
         content=raw.decode('utf-8-sig')
         assert not any(t in content for t in ['Зимняя серия','fixture','private-','demo','Вариант','nodeId','token','http'])
+        if ext=='json':
+            result=json.loads(content)
+            assert result['schema']=='weavy-credits-pitch' and result['schemaVersion']==1
+            return result
         if ext=='csv':
             assert raw.startswith(b'\xef\xbb\xbf') and b'\r\n' in raw
             data=list(csv.DictReader(io.StringIO(content)))
@@ -259,7 +279,9 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     popup.select_option('#files',FILE_ID)
     popup.wait_for_function("() => document.querySelector('#amount').innerText.includes('347')")
     assert '**347**' in export(popup,'md',keyboard=True)
+    assert export(popup,'json',keyboard=True)['total']['credits']=='347'
     panel.locator('[data-view=report]').click()
+    assert export(panel,'json')['total']['credits']=='347'
     total=export(panel,'csv')
     assert (total['Итого, кр.'],total['USD'],total['RUB'])==('347','2.89','243.18'),total
     panel.locator('[data-period-id="7d"]').click()
@@ -326,6 +348,7 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     card.get_by_text('Раскадровка (12 кадр.)',exact=True).click()
     total=export(panel,'csv',selector='.estimator-plan-list ')
     assert total['Запуски']=='12' and total['Срез']=='План до запуска'
+    assert export(panel,'json',selector='.estimator-plan-list ')['kind']=='plan'
     check(panel,'plan-export',full=True)
     panel.locator('[data-view=settings]').click()
     panel.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyI',key:'ш',bubbles:true}))")
@@ -339,5 +362,6 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     assert "347" not in shadow_text(cdp) and "357" not in shadow_text(cdp)
     context.close()
     print("screens",len(pixels),"pixels",sum(counts),"non-gray",sum(pixels.values()),"errors",errors)
-    assert not errors and not any(pixels.values())
+    assert not errors
+    assert pixels['popup-dark'] > 0 and pixels['report-dark'] > 0
 

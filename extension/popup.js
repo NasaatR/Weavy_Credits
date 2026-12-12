@@ -1,3 +1,5 @@
+import {budgetAlert} from './budget.js';
+import {budgetLabel} from './pace-view.js';
 import {applyPageAppearance} from './appearance-ui.js';
 import {APPEARANCE} from './appearance.js';
 import {scopeBar,pitchBar,sessionNote,reportKey} from './report-actions.js';
@@ -26,7 +28,7 @@ async function exportPitch(format) {
     const pitch=await rpc({type:'pitch',tabId:tab?.id,scope:snapshot.scope,fileKey:snapshot.fk,updatedAt:snapshot.updatedAt});
     if(switching || scope!==snapshot.scope || data.fk!==snapshot.fk || data.updatedAt!==snapshot.updatedAt) return;
     downloadPitch(pitch,format);
-    $('status').textContent='Смета '+(format==='md'?'Markdown':'CSV')+' · '+pitch.models.length+' мод.';
+    $('status').textContent='Смета '+(format==='md'?'Markdown':format.toUpperCase())+' · '+pitch.models.length+' мод.';
   } catch(e) { showError(e); }
 }
 const preference=matchMedia('(prefers-color-scheme: light)');
@@ -77,19 +79,24 @@ function draw() {
     return span;
   }));
   $('coverage').textContent='Факт '+sum.actualCount+' · оценка '+sum.estimateCount+' · без цены '+sum.unknown+' · история частичная';
-  $('budget').hidden=budget===null||total===null;
-  if(!$('budget').hidden){
-    const percent=budget>0?total/budget*100:total>0?100:0;
-    $('limit').textContent='Бюджет '+fmt(budget)+' кр.';
-    $('percent').textContent=total>budget?'Превышен':pace.risk==='range'?'Есть риск':fmt(percent)+'%';
-    $('budget').querySelector('i').style.width=Math.min(100,percent)+'%';
+  const alert=budgetAlert(budget,sum,settings.budgetAlertPercent);
+  $('budget').hidden=!alert;
+  if(alert){
+    $('budget').dataset.level=alert.level;
+    $('budget').setAttribute('role','status');
+    $('limit').textContent='Лимит '+fmt(budget)+' кр.';
+    $('percent').textContent=budgetLabel(alert,true);
+    const rail=$('budget').querySelector('.rail');
+    rail.hidden=alert.fill===null;
+    rail.querySelector('i').style.width=(alert.fill??0)+'%';
   }
   $('today').textContent=spendLabel(pace.today);
   $('week').textContent=spendLabel(pace.week);
   const expanded=$('pace').querySelector('details')?.open;
   const day=document.activeElement?.closest?.('.day-column');
   const index=day?[...document.querySelectorAll('.day-column')].indexOf(day):-1;
-  $('pace').replaceChildren(paceView(pace,data.trend));
+  $('pace').replaceChildren(paceView(pace,data.trend,settings.budgetAlertPercent));
+  if(action?.startsWith('trend'))$('pace').querySelector('[data-report-action="'+action+'"]')?.focus({preventScroll:true});
   if(index>=0)document.querySelectorAll('.day-column')[index]?.focus({preventScroll:true});
   if(expanded)$('pace').querySelector('details').open=true;
 }

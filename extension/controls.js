@@ -1,3 +1,4 @@
+import {tr} from './settings-language.js';
 import {APPEARANCE} from './appearance.js';
 
 let nextControlId = 0;
@@ -42,9 +43,9 @@ export function copyTextWithFallback({
   download,
   triggerBtn,
   statusEl,
-  dialogTitle = 'Копирование JSON',
-  okMessage = 'Скопировано в буфер обмена (Ctrl+V).',
-  pendingMessage = 'Подготовка…'
+  dialogTitle = tr('Копирование JSON', 'Copy JSON'),
+  okMessage = tr('Скопировано в буфер обмена (Ctrl+V).', 'Copied to clipboard (Ctrl+V).'),
+  pendingMessage = tr('Подготовка…', 'Preparing…')
 }) {
   let busy = false;
   const write = text => {
@@ -71,7 +72,7 @@ export function copyTextWithFallback({
     const hint = document.createElement('p');
     hint.className = 'small muted';
     hint.setAttribute('role', 'status');
-    hint.textContent = 'Браузер не дал скопировать автоматически. Текст выделен: нажмите Ctrl+C или попробуйте ещё раз.';
+    hint.textContent = tr('Браузер не дал скопировать автоматически. Текст выделен: нажмите Ctrl+C или попробуйте ещё раз.', 'Automatic copy is unavailable. Press Ctrl+C on the selected text or retry.');
 
     const area = document.createElement('textarea');
     area.className = 'diagnostics-text';
@@ -91,9 +92,9 @@ export function copyTextWithFallback({
       return b;
     };
 
-    const retry = mkBtn('Копировать ещё раз', 'primary');
-    const save = mkBtn('Скачать JSON');
-    const close = mkBtn('Закрыть');
+    const retry = mkBtn(tr('Копировать ещё раз', 'Retry copy'), 'primary');
+    const save = mkBtn(tr('Скачать JSON', 'Download JSON'));
+    const close = mkBtn(tr('Закрыть', 'Close'));
     const select = () => { area.focus?.(); area.select?.(); };
 
     retry.onclick = async () => {
@@ -104,7 +105,7 @@ export function copyTextWithFallback({
         setStatus('ok', okMessage);
         dialog.close();
       } catch {
-        hint.textContent = 'Копирование заблокировано. Нажмите Ctrl+C в выделенном тексте или скачайте JSON.';
+        hint.textContent = tr('Копирование заблокировано. Нажмите Ctrl+C в выделенном тексте или скачайте JSON.', 'Copy blocked. Press Ctrl+C on the selected text or download JSON.');
         select();
       } finally {
         retry.disabled = false;
@@ -138,16 +139,16 @@ export function copyTextWithFallback({
     setStatus('busy', pendingMessage);
     try {
       const text = await getText();
-      if (!text || typeof text !== 'string') throw Error('Пустые данные');
+      if (!text || typeof text !== 'string') throw Error(tr('Пустые данные', 'No data'));
       try {
         await write(text);
         setStatus('ok', okMessage);
       } catch {
-        setStatus('error', 'Автокопирование недоступно. Данные открыты для ручного копирования.');
+        setStatus('error', tr('Автокопирование недоступно. Данные открыты для ручного копирования.', 'Automatic copy unavailable. Copy the selected text manually.'));
         showFallback(text);
       }
     } catch (e) {
-      setStatus('error', e?.message || 'Не удалось подготовить данные.');
+      setStatus('error', e?.message || tr('Не удалось подготовить данные.', 'Could not prepare the data.'));
     } finally {
       busy = false;
       if (triggerBtn) {
@@ -227,16 +228,16 @@ export function sliderWithInput({
 
   const extBadge = document.createElement('span');
   extBadge.className = 'badge extended-badge';
-  extBadge.textContent = 'вне шкалы';
-  extBadge.title = `Значение выходит за базовую шкалу ползунка (${dispRailMin}–${dispRailMax}${unit ? ' ' + unit : ''})`;
+  extBadge.textContent = tr('вне шкалы', 'outside range');
+  extBadge.title = tr(`Значение выходит за базовую шкалу ползунка (${dispRailMin}–${dispRailMax}${unit ? ' ' + unit : ''})`, `Outside the default slider range (${dispRailMin}–${dispRailMax}${unit ? ' ' + unit : ''})`);
   extBadge.hidden = true;
 
   const resetBtn = document.createElement('button');
   resetBtn.type = 'button';
   resetBtn.className = 'reset-icon-btn';
   resetBtn.textContent = '↺';
-  resetBtn.title = `Сбросить «${label}» по умолчанию`;
-  resetBtn.setAttribute('aria-label', `Сбросить ${label} по умолчанию`);
+  resetBtn.title = tr(`Сбросить «${label}» по умолчанию`, `Reset “${label}” to default`);
+  resetBtn.setAttribute('aria-label', tr(`Сбросить ${label} по умолчанию`, `Reset ${label} to default`));
 
   meta.append(extBadge, resetBtn);
   head.append(labelEl, meta);
@@ -251,8 +252,8 @@ export function sliderWithInput({
   rangeInput.min = String(dispRailMin);
   rangeInput.max = String(dispRailMax);
   rangeInput.step = String(step);
-  rangeInput.title = 'Двойной клик по ползунку — сбросить к стандартному значению';
-  rangeInput.setAttribute('aria-label', `${label} (ползунок, двойной клик сбрасывает)`);
+  rangeInput.title = tr('Двойной клик по ползунку — сбросить к стандартному значению', 'Double-click to reset');
+  rangeInput.setAttribute('aria-label', tr(`${label} (ползунок, двойной клик сбрасывает)`, `${label} (slider, double-click to reset)`));
 
   const numWrap = document.createElement('div');
   numWrap.className = 'num-unit-wrap';
@@ -337,7 +338,7 @@ export function sliderWithInput({
     dragStartGen = resetGeneration;
   });
   rangeInput.setAttribute('aria-keyshortcuts','Delete');
-  rangeInput.title += ' · Delete с клавиатуры';
+  rangeInput.title += tr(' · Delete с клавиатуры', ' · Delete key');
   rangeInput.addEventListener('keydown', e => {
     if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     if ((e.code||e.key)==='Delete') {
@@ -647,8 +648,8 @@ export function colorControl({
   resetBtn.type = 'button';
   resetBtn.className = 'reset-icon-btn';
   resetBtn.textContent = '↺';
-  resetBtn.title = `Сбросить «${label}» по умолчанию`;
-  resetBtn.setAttribute('aria-label', `Сбросить ${label} по умолчанию`);
+  resetBtn.title = tr(`Сбросить «${label}» по умолчанию`, `Reset “${label}” to default`);
+  resetBtn.setAttribute('aria-label', tr(`Сбросить ${label} по умолчанию`, `Reset ${label} to default`));
 
   head.append(lbl, resetBtn);
 
@@ -658,7 +659,7 @@ export function colorControl({
   const swatchBtn = document.createElement('button');
   swatchBtn.type = 'button';
   swatchBtn.className = 'color-swatch';
-  swatchBtn.setAttribute('aria-label', `${label}: открыть палитру`);
+  swatchBtn.setAttribute('aria-label', tr(`${label}: открыть палитру`, `${label} · open palette`));
   swatchBtn.setAttribute('aria-expanded', 'false');
   swatchBtn.setAttribute('aria-haspopup', 'dialog');
   swatchBtn.setAttribute('aria-controls', uid + '-popover');
@@ -670,7 +671,7 @@ export function colorControl({
   textInput.className = 'color-text-input';
   textInput.setAttribute('spellcheck', 'false');
   textInput.setAttribute('autocomplete', 'off');
-  textInput.setAttribute('aria-label', `${label} (HEX, RGB, HSL или OKLCH)`);
+  textInput.setAttribute('aria-label', tr(`${label} (HEX, RGB, HSL или OKLCH)`, `${label} (HEX, RGB, HSL or OKLCH)`));
 
   // Hidden native fallback picker inside popover trigger
   const nativeInput = document.createElement('input');
@@ -688,7 +689,7 @@ export function colorControl({
   popover.className = 'color-popover';
   popover.setAttribute('role', 'dialog');
   popover.setAttribute('aria-modal', 'true');
-  popover.setAttribute('aria-label', `Палитра: ${label}`);
+  popover.setAttribute('aria-label', tr(`Палитра: ${label}`, `Palette · ${label}`));
   popover.hidden = true;
 
   const formatRow = document.createElement('div');
@@ -714,7 +715,7 @@ export function colorControl({
 
   const swatchesTitle = document.createElement('span');
   swatchesTitle.className = 'color-pop-label';
-  swatchesTitle.textContent = 'Оттенки серого · R=G=B';
+  swatchesTitle.textContent = tr('Оттенки серого · R=G=B', 'Grays · R=G=B');
 
   const swatchGrid = document.createElement('div');
   swatchGrid.className = 'swatch-grid';
@@ -726,7 +727,7 @@ export function colorControl({
     chip.style.background = hex;
     chip.dataset.hex = hex;
     chip.title = hex;
-    chip.setAttribute('aria-label', 'Выбрать цвет ' + hex);
+    chip.setAttribute('aria-label', tr('Выбрать цвет ', 'Choose color ') + hex);
     chip.onclick = () => {
       applyHex(hex, true);
     };
@@ -762,7 +763,7 @@ export function colorControl({
     s.min = '0';
     s.max = String(maxVal);
     s.step = '1';
-    s.title = 'Двойной клик — сбросить яркость по умолчанию';
+    s.title = tr('Двойной клик — сбросить яркость по умолчанию', 'Double-click to reset brightness');
     s.setAttribute('aria-label', `${label}: ${axisLabel}`);
     const out = document.createElement('span');
     out.className = 'color-hsl-val';
@@ -795,7 +796,7 @@ export function colorControl({
     return sync;
   };
 
-  const syncL = mkHslRow('Ярк.', 100, '%', c => c.l, (c, v) => ({ ...c, l: v }));
+  const syncL = mkHslRow(tr('Ярк.', 'Light'), 100, '%', c => c.l, (c, v) => ({ ...c, l: v }));
 
   const metaCue = document.createElement('div');
   metaCue.className = 'color-meta-cue';
@@ -805,12 +806,12 @@ export function colorControl({
   popActions.className = 'color-pop-actions';
   const nativeBtn = document.createElement('button');
   nativeBtn.type = 'button';
-  nativeBtn.textContent = 'Пипетка…';
-  nativeBtn.title = 'Системная пипетка цвета';
+  nativeBtn.textContent = tr('Пипетка…', 'Picker…');
+  nativeBtn.title = tr('Системная пипетка цвета', 'System color picker');
   nativeBtn.onclick = () => nativeInput.click();
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
-  closeBtn.textContent = 'Готово';
+  closeBtn.textContent = tr('Готово', 'Done');
   closeBtn.className = 'primary';
   closeBtn.onclick = () => closePopover(true);
   nativeInput.addEventListener('input', () => applyHex(nativeInput.value, false));
@@ -824,13 +825,13 @@ export function colorControl({
 
   const syncMetaCue = () => {
     const neutral = APPEARANCE.isNeutralGray(currentHex);
-    const parts = [neutral ? 'R=G=B (нейтральный)' : preferNeutral ? 'Есть оттенок (не R=G=B)' : 'Акцентный оттенок'];
+    const parts = [neutral ? tr('R=G=B (нейтральный)', 'R=G=B (neutral)') : preferNeutral ? tr('Есть оттенок (не R=G=B)', 'Tinted (R≠G or G≠B)') : tr('Акцентный оттенок', 'Accent tone')];
     let warn = !neutral && preferNeutral;
     if (typeof contrastAgainst === 'function') {
       const refHex = contrastAgainst();
       if (refHex) {
         const ratio = APPEARANCE.contrastRatio(currentHex, refHex);
-        parts.push(`контраст ${ratio.toFixed(1)}:1`);
+        parts.push(tr(`контраст ${ratio.toFixed(1)}:1`, `contrast ${ratio.toFixed(1)}:1`));
         if (ratio < 4.5) warn = true;
       }
     }

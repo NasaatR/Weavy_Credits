@@ -170,35 +170,58 @@ export function computePaceMetrics(rows = [], now = new Date()) {
 // Bucket by local calendar, including the partially elapsed current day.
 // Never subtract 24h to step through a DST transition.
 export function burnRate(rows, budget, now = new Date()) {
-  const bucket = () => ({credits:null, runs:0, priced:0, hasEstimate:false, unknown:0});
-  const dates = Array.from({length:14}, (_,i) => ({
-    ...bucket(), date: localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 13 + i))
+  const bucket = () => ({credits:null, runs:0, priced:0, hasEstimate:false, unknown:0, high:0});
+  const dates = Array.from({length:60}, (_,i) => ({
+    ...bucket(), date: localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 59 + i))
   }));
   const index = new Map(dates.map((item, i) => [item.date, i]));
-  const week = bucket(), previous = bucket(), all = bucket();
-  let undatedRuns = 0, datedRuns = 0, future = 0, high = 0;
-  function add(b, credit, kind) {
+  const all = bucket(), earlier = bucket();
+  let undatedRuns = 0, datedRuns = 0, future = 0;
+  function add(b, credit, kind, high) {
     b.runs++;
     if (credit === null) { b.unknown++; return; }
     b.priced++;
     b.credits = creditSum(b.credits ?? 0,credit);
+    b.high = creditSum(b.high, high ?? credit);
     b.hasEstimate ||= kind === 'estimate';
   }
   for (const r of rows) {
     if (r.cost?.kind === 'ignored') continue;
     const c = centralCredits(r.cost), kind = r.cost?.kind;
-    add(all,c,kind);
-    if (c!==null) high = creditSum(high,r.cost.maxCredits ?? c);
+    add(all,c,kind,r.cost?.maxCredits);
     const ts = r.createdAt ? Date.parse(r.createdAt) : NaN;
     if (!Number.isFinite(ts)) { undatedRuns++; continue; }
     if (ts > now.getTime()) { future++; continue; }
     datedRuns++;
     const idx = index.get(localDateKey(ts));
-    if (idx === undefined) continue;
-    add(dates[idx],c,kind);
-    add(idx < 7 ? previous : week,c,kind);
+    add(idx === undefined ? earlier : dates[idx],c,kind,r.cost?.maxCredits);
   }
-  const days = dates.slice(7);
+  // Distinguish lifetime spend at each boundary from that day's amount. The
+  // latter determines chart height. Only the former can trigger cap colors.
+  const combine = (out,d) => {
+    out.runs += d.runs;
+    out.priced += d.priced;
+    out.unknown += d.unknown;
+    out.hasEstimate ||= d.hasEstimate;
+    out.high = creditSum(out.high,d.high);
+    if (d.priced) out.credits = creditSum(out.credits??0,d.credits);
+    return out;
+  };
+  if (Number.isFinite(budget) && budget>=0 && !undatedRuns && !future) {
+    for (const d of dates) {
+      combine(earlier,d);
+      d.cumulative={credits:earlier.credits,high:earlier.high,unknown:earlier.unknown};
+    }
+  }
+  const high = all.high;
+  const days = dates.slice(-7), priorDays = dates.slice(-14,-7);
+  const week = days.reduce(combine,bucket()), previous = priorDays.reduce(combine,bucket());
+  const month = dates.slice(-30).reduce(combine,bucket()), priorMonth = dates.slice(0,30).reduce(combine,bucket());
+  const intervals = Array.from({length:12},(_,i)=>{
+    const segment = dates.slice(i*5,i*5+5);
+    const first = segment[0], last = segment.at(-1);
+    return {...segment.reduce(combine,bucket()),date:first.date,endDate:last.date,cumulative:last.cumulative};
+  });
   const measuredDays = days.filter(d => d.priced).length;
   const daily = Number.isFinite(week.credits) ? week.credits / 7 : null;
   const perRun = daily !== null ? week.credits / week.priced : null;
@@ -209,7 +232,10 @@ export function burnRate(rows, budget, now = new Date()) {
   const runway = !partial && daily>0 && measuredDays>=2 && remaining!==null && risk!=='range'
     ? Math.max(0,remaining)/daily : null;
   const change = !partial && previous.credits>0 && daily!==null ? (week.credits/previous.credits-1)*100 : null;
-  return {week,previous,days,today:days.at(-1),all,daily,perRun,measuredDays,partial,
+  const monthChange = !partial && priorMonth.credits>0 && month.priced ? (month.credits/priorMonth.credits-1)*100 : null;
+  return {week,previous,days,priorDays,today:days.at(-1),all,daily,perRun,measuredDays,partial,
+    cap:validBudget?budget:null,month,priorMonth,monthDays:intervals.slice(6),priorMonthDays:intervals.slice(0,6),
+    monthChange:Number.isFinite(monthChange)?monthChange:null,
     datedRuns,undatedRuns,future,remaining,risk,high,
     change:Number.isFinite(change)?change:null, runway:Number.isFinite(runway)?runway:null};
 }

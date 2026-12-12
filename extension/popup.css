@@ -107,3 +107,53 @@ dialog input[aria-invalid=true]{outline:1px dashed var(--text)}
   dialog[open]{animation:appear .16s ease-out}
   #amount,#currency,select{transition:color .14s,background-color .14s}
 }
+
+/* The header and actions stay reachable even with expanded trends or long amounts. */
+body { width:min(374px,100%); max-height:min(600px,100dvh); display:flex; flex-direction:column; }
+header,footer { flex:none; }
+main { min-height:0; overflow:auto; scrollbar-width:thin; overscroll-behavior:contain; }
+main:focus-visible { outline-offset:-2px; }
+#metrics .pitch-bar { display:grid; grid-template-columns:minmax(0,1fr) repeat(3,max-content); gap:5px; }
+#metrics .pitch-bar button { padding-inline:7px; }
+#metrics .pitch-info { min-width:0; }
+#metrics .pitch-info strong { font-size:12px; }
+.quick-dialog .settings-language { width:auto; min-height:32px; padding:4px 6px; font-size:13px; background:var(--bg); }
+.quick-dialog .quick-help { margin:4px 0 8px; }
+.quick-dialog .quick-status { min-height:16px; }
+dialog .actions button { overflow-wrap:anywhere; }
+dialog textarea { width:100%; white-space:pre-wrap; overflow-wrap:anywhere; }
+dialog .snapshot-validation strong, dialog [data-state=ok] { color:var(--cap-ok,var(--text)); }
+dialog .warn, dialog [data-state=dirty] { color:var(--cap-warn,var(--text)); }
+dialog [role=alert], dialog [data-state=error] { color:var(--cap-over,var(--text)); }
+dialog .snapshot-diff-list li { padding-block:3px; border-top:1px solid var(--border); }
+dialog .snapshot-diff-vals { text-align:right; }
+dialog .snapshot-dialog .dialog-footer { flex-wrap:wrap; }
+@media (max-width:365px) {
+  header, main, footer { padding-inline:10px; }
+  footer .actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+  footer .actions button { font-size:12px; padding-inline:3px; }
+  #metrics .pitch-bar button { padding-inline:5px; font-size:12px; }
+  #quick-settings { padding-inline:0; }
+  #metrics .runway-metrics { gap:8px; }
+}
+@media (max-height:380px) {
+  header { padding-block:4px; }
+  footer { padding-block:4px; }
+}
+
+/* Keep all three estimate actions above the fixed footer at normal zoom.
+   Wrap long costs naturally and retain internal scrolling at larger sizes. */
+header { padding-block:7px 5px; }
+#scopes .report-scope { margin-top:5px; }
+#metrics { margin-top:5px; }
+#metrics .periods div { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:0 6px; padding-block:4px; }
+#metrics .runway { margin-block:5px 3px; padding-top:5px; }
+#metrics .pitch-bar { margin-block:3px 4px; padding-top:4px; }
+#metrics .pitch-info span { font-size:11px; }
+#metrics .pitch-info strong { line-height:1.2; }
+#metrics .pitch-bar button { padding-inline:5px; }
+@media (max-width:350px) {
+  #metrics .pitch-info strong { font-size:11px; }
+  #metrics .pitch-bar button { padding-inline:4px; }
+  #metrics .pitch-info span { font-size:10px; }
+}

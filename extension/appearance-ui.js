@@ -1,3 +1,4 @@
+import {tr} from './settings-language.js';
 import {dockIcon} from './dock-icon.js';
 import {APPEARANCE} from './appearance.js';
 import {sliderWithInput, segmentedControl, switchControl, colorControl} from './controls.js';
@@ -49,17 +50,17 @@ export function appearanceSections(
   const status = el(
     'p',
     { class: 'appearance-status', role: 'status', 'aria-live': 'polite' },
-    'Двойной клик по любому ползунку сбрасывает параметр к стандарту.'
+    tr('Двойной клик по любому ползунку сбрасывает параметр к стандарту.', 'Double-click a slider to restore its default.')
   );
 
   const preview = el(
     'div',
     { id: 'dock-preview-box' },
-    el('span', { class: 'value' }, '≈ 124 кр.'),
+    el('span', { class: 'value' }, tr('≈ 124 кр.', '≈ 124 cr.')),
     ...['report', 'settings'].map((s, i) =>
       el(
         'button',
-        { type: 'button', 'data-wcr-role': i === 0 ? 'primary' : 'action', 'aria-label': ['Отчёт', 'Настройки'][i] },
+        { type: 'button', 'data-wcr-role': i === 0 ? 'primary' : 'action', 'aria-label': [tr('Отчёт', 'Report'), tr('Настройки', 'Settings')][i] },
         dockIcon(s)
       )
     )
@@ -84,8 +85,8 @@ export function appearanceSections(
     return APPEARANCE.defaults[key];
   };
 
-  const presetWrap = el('div', { class: 'preset-pills', role: 'group', 'aria-label': 'Пресеты дока' });
-  const customBadge = el('span', { class: 'badge preset-custom-badge', hidden: true }, 'Изменён');
+  const presetWrap = el('div', { class: 'preset-pills', role: 'group', 'aria-label': tr('Пресеты дока', 'Widget presets') });
+  const customBadge = el('span', { class: 'badge preset-custom-badge', hidden: true }, tr('Изменён', 'Modified'));
 
   const syncPresetBar = () => {
     const matched = APPEARANCE.detectPreset(value, customPresets, APPEARANCE.dockKeys);
@@ -130,8 +131,8 @@ export function appearanceSections(
         {
           type: 'button',
           class: 'preset-del-btn',
-          title: `Удалить пресет «${p.name}»`,
-          'aria-label': `Удалить пресет ${p.name}`
+          title: tr(`Удалить пресет «${p.name}»`, `Delete preset “${p.name}”`),
+          'aria-label': tr(`Удалить пресет ${p.name}`, `Delete preset ${p.name}`)
         },
         '×'
       );
@@ -139,7 +140,14 @@ export function appearanceSections(
         customPresets = customPresets.filter(x => x.id !== p.id);
         settings.customPresets = customPresets;
         syncPresetBar();
-        if (saveSettings) await saveSettings({ customPresets });
+        if (saveSettings) {
+          try { await saveSettings({ customPresets }); }
+          catch (error) {
+            status.dataset.state = 'error';
+            status.textContent = tr('Не сохранено · ', 'Could not save · ') + error.message;
+            return;
+          }
+        }
       };
       chip.append(b, del);
       presetWrap.append(chip);
@@ -170,19 +178,19 @@ export function appearanceSections(
     const seq = ++saveSeq;
     const snapshot = APPEARANCE.snapshot(value);
     status.dataset.state = 'saving';
-    status.textContent = 'Сохранение…';
+    status.textContent = tr('Сохранение…', 'Saving…');
     try {
       await save(snapshot);
       savedValue = snapshot;
       if (seq === saveSeq) {
         dirty = false;
         status.dataset.state = 'ok';
-        status.textContent = '✓ Сохранено';
+        status.textContent = tr('✓ Сохранено', '✓ Saved');
       }
     } catch (e) {
       if (seq === saveSeq) {
         status.dataset.state = 'error';
-        status.textContent = 'Не сохранено: ' + e.message;
+        status.textContent = tr('Не сохранено: ', 'Could not save · ') + e.message;
       }
     } finally {
       busy = false;
@@ -199,12 +207,12 @@ export function appearanceSections(
       timer = null;
       dirty = false;
       status.dataset.state = 'ok';
-      status.textContent = '✓ Сохранено';
+      status.textContent = tr('✓ Сохранено', '✓ Saved');
       return;
     }
     dirty = true;
     status.dataset.state = 'dirty';
-    status.textContent = 'Есть несохранённые изменения…';
+    status.textContent = tr('Есть несохранённые изменения…', 'Unsaved changes…');
     clearTimeout(timer);
     timer = setTimeout(persist, 260);
   };
@@ -269,12 +277,12 @@ export function appearanceSections(
 
   const accentModeCtrl = segmentedControl({
     name: 'accentMode',
-    label: 'Акцент главной кнопки',
+    label: tr('Акцент главной кнопки', 'Primary button'),
     value: value.accentMode,
     options: [
-      { value: 'minimal', label: 'Контур' },
-      { value: 'normal', label: 'Заливка' },
-      { value: 'strong', label: 'Все кнопки' }
+      { value: 'minimal', label: tr('Контур', 'Outline') },
+      { value: 'normal', label: tr('Заливка', 'Fill') },
+      { value: 'strong', label: tr('Все кнопки', 'All buttons') }
     ],
     onChange: v => commitKey('accentMode', v)
   });
@@ -295,7 +303,7 @@ export function appearanceSections(
   };
 
   const copyApp = copySettingsControl({
-    label: 'Копировать оформление',
+    label: tr('Копировать оформление', 'Copy appearance'),
     scope: 'appearance',
     getSettings: () => ({ ...settings, appearance: value }),
     getStatus: () => (dirty || busy ? 'pending' : 'saved'),
@@ -303,65 +311,65 @@ export function appearanceSections(
   });
 
   // Both entry points use the same guarded preview and commit path.
-  const pasteAppBtn = btn('Вставить / импорт', () => openSnapshot(pasteAppBtn));
+  const pasteAppBtn = btn(tr('Вставить / импорт', 'Paste / import'), () => openSnapshot(pasteAppBtn));
 
-  const savePresetBtn = btn('+ В пресеты', async () => {
-    const name = 'Мой стиль ' + (customPresets.length + 1);
+  const savePresetBtn = btn(tr('+ В пресеты', '+ Save preset'), async () => {
+    const name = tr('Мой стиль ', 'My style ') + (customPresets.length + 1);
     const nextPreset = { id: 'custom-' + crypto.randomUUID(), name, values: APPEARANCE.snapshot(value) };
     customPresets = APPEARANCE.sanitizePresets([...customPresets, nextPreset]).slice(0, 20);
     settings.customPresets = customPresets;
     syncPresetBar();
     if (saveSettings) await saveSettings({ customPresets });
     status.dataset.state = 'ok';
-    status.textContent = `✓ Пресет «${name}» сохранён`;
+    status.textContent = tr(`✓ Пресет «${name}» сохранён`, `✓ Saved preset “${name}”`);
   });
 
   const dock = el(
     'section',
     { class: 'card section', id: 'dock-appearance' },
-    el('h2', {}, 'Оформление панели'),
-    el('p', { class: 'small muted' }, 'Внешний вид плавающей панели внутри Weavy. Двойной клик по ползунку сбрасывает к стандарту; числовое поле принимает точные значения вне шкалы.'),
+    el('h2', {}, tr('Оформление панели', 'Widget appearance')),
+    el('p', { class: 'small muted' }, tr('Внешний вид плавающей панели внутри Weavy. Двойной клик по ползунку сбрасывает к стандарту; числовое поле принимает точные значения вне шкалы.', 'Double-click a slider to reset. Type exact values outside its range in the number field.')),
     el('div', { class: 'preset-toolbar' }, presetWrap),
     actions(
       copyApp.button,
       pasteAppBtn,
       savePresetBtn,
-      btn('Сбросить док', () => resetKeys(APPEARANCE.dockKeys, false)),
-      ...(settings.userDefaults?.appearance ? [btn('Заводской док', () => resetKeys(APPEARANCE.dockKeys, true))] : [])
+      btn(tr('Сбросить док', 'Reset widget'), () => resetKeys(APPEARANCE.dockKeys, false)),
+      ...(settings.userDefaults?.appearance ? [btn(tr('Заводской док', 'Factory widget'), () => resetKeys(APPEARANCE.dockKeys, true))] : [])
     ),
     copyApp.status,
     el('div', { class: 'preview-stage' }, preview),
-    el('p', { class: 'preview-caption' }, 'Живой предпросмотр плавающей панели'),
+    el('p', { class: 'preview-caption' }, tr('Живой предпросмотр плавающей панели', 'Live widget preview')),
     el(
       'div',
       { class: 'appearance-grid' },
-      color('accentColor', 'Акцент дока', { contrastAgainst: () => value.bgColor }),
-      color('bgColor', 'Фон дока', { preferNeutral: true, contrastAgainst: () => APPEARANCE.foreground(value.bgColor) }),
-      slider('borderRadius', 'Радиус углов', 'px', 1),
-      slider('dockButtonSize', 'Размер кнопок', 'px', 1),
-      slider('dockOpacity', 'Непрозрачность фона', '%', 1),
-      slider('dockBlur', 'Размытие за доком', 'px', 1)
+      color('accentColor', tr('Акцент дока', 'Widget accent'), { contrastAgainst: () => value.bgColor }),
+      color('bgColor', tr('Фон дока', 'Widget background'), { preferNeutral: true, contrastAgainst: () => APPEARANCE.foreground(value.bgColor) }),
+      slider('borderRadius', tr('Радиус углов', 'Corner radius'), 'px', 1),
+      slider('dockButtonSize', tr('Размер кнопок', 'Button size'), 'px', 1),
+      slider('dockOpacity', tr('Непрозрачность фона', 'Background opacity'), '%', 1),
+      slider('dockBlur', tr('Размытие за доком', 'Background blur'), 'px', 1)
     ),
     accentModeCtrl.el,
-    el('p', { class: 'small muted' }, 'При непрозрачности 100% размытие скрыто фоном. Текст и кнопки остаются непрозрачными.'),
+    el('p', { class: 'small muted' }, tr('При непрозрачности 100% размытие скрыто фоном. Текст и кнопки остаются непрозрачными.', 'At 100% opacity, the background hides the blur. Text and buttons stay opaque.')),
     el(
       'details',
       {},
-      el('summary', {}, 'Тень и обводка'),
+      el('summary', {}, tr('Тень и обводка', 'Shadow and border')),
       el(
         'div',
         { class: 'appearance-grid' },
-        slider('dockShadow', 'Сила тени', '%', 1, {
+        slider('dockShadow', tr('Сила тени', 'Shadow strength'), '%', 1, {
           toDisplay: v => +(v / 48 * 100).toPrecision(15),
           fromDisplay: d => d * 48 / 100,
           formatPrecision: 0
         }),
-        slider('dockShadowSoftness', 'Мягкость тени', 'px', 1),
-        slider('dockShadowDirection', 'Направление тени', '°', 1),
-        slider('dockShadowDistance', 'Смещение тени', 'px', 0.25, { formatPrecision: 2 }),
-        slider('dockBorderWidth', 'Толщина обводки', 'px', 0.5, { formatPrecision: 2 }),
-        color('dockBorderColor', 'Цвет обводки'),
-        slider('dockBorderOpacity', 'Непрозрачность обводки', '%', 1)
+        slider('dockShadowSoftness', tr('Мягкость тени', 'Shadow softness'), 'px', 1),
+        slider('dockShadowDirection', tr('Направление тени', 'Shadow direction'), '°', 1),
+        slider('dockShadowDistance', tr('Смещение тени', 'Shadow offset'), 'px', 0.25, { formatPrecision: 2 }),
+        slider('dockBorderWidth', tr('Толщина обводки', 'Border width'), 'px', 0.5, { formatPrecision: 2 }),
+        color('dockBorderColor', tr('Цвет обводки', 'Border color')),
+        slider('dockBorderOpacity', tr('Непрозрачность обводки', 'Border opacity'), '%', 1)
       )
     ),
     status
@@ -369,9 +377,9 @@ export function appearanceSections(
 
   const patternSwitch = switchControl({
     name: 'settingsPatternEnabled',
-    label: 'Показывать точки на фоне',
+    label: tr('Показывать точки на фоне', 'Show background dots'),
     checked: value.settingsPatternEnabled,
-    hint: 'Фоновая сетка в панели и на предпросмотре',
+    hint: tr('Фоновая сетка в панели и на предпросмотре', 'Dot grid in the panel and preview'),
     onChange: checked => commitKey('settingsPatternEnabled', checked)
   });
   controls.set('settingsPatternEnabled', patternSwitch);
@@ -379,23 +387,23 @@ export function appearanceSections(
   const page = el(
     'section',
     { class: 'card section', id: 'page-appearance' },
-    el('h2', {}, 'Оформление страницы'),
+    el('h2', {}, tr('Оформление страницы', 'Page appearance')),
     el('p', { class: 'small muted' }, settings.theme==='system'
-      ?'Системная тема подбирает оттенки автоматически. Для ручной настройки выберите светлую или тёмную тему.'
-      :'Цвета страницы и отчёта сохраняются в оттенках серого.'),
+      ?tr('Системная тема подбирает оттенки автоматически. Для ручной настройки выберите светлую или тёмную тему.', 'System theme picks shades automatically. Choose Light or Dark to adjust them.')
+      :tr('Цвета страницы и отчёта сохраняются в оттенках серого.', 'Page and report backgrounds use neutral grays.')),
     el(
       'div',
       { class: 'appearance-grid' },
-      ...(settings.theme==='system'?[]:[color('settingsBgColor', 'Фон страницы', { preferNeutral: true }),
-      color('settingsPanelColor', 'Карточки и верхняя панель', { preferNeutral: true, contrastAgainst: () => APPEARANCE.foreground(value.settingsPanelColor) }),
-      color('settingsAccentColor', 'Акцент элементов', { preferNeutral: true, contrastAgainst: () => value.settingsPanelColor })]),
-      slider('settingsPatternSpacing', 'Шаг точек фона', 'px', 1),
-      slider('settingsPatternOpacity', 'Контраст точек', '%', 1)
+      ...(settings.theme==='system'?[]:[color('settingsBgColor', tr('Фон страницы', 'Page background'), { preferNeutral: true }),
+      color('settingsPanelColor', tr('Карточки и верхняя панель', 'Cards and header'), { preferNeutral: true, contrastAgainst: () => APPEARANCE.foreground(value.settingsPanelColor) }),
+      color('settingsAccentColor', tr('Акцент элементов', 'Control accent'), { preferNeutral: true, contrastAgainst: () => value.settingsPanelColor })]),
+      slider('settingsPatternSpacing', tr('Шаг точек фона', 'Dot spacing'), 'px', 1),
+      slider('settingsPatternOpacity', tr('Контраст точек', 'Dot contrast'), '%', 1)
     ),
     patternSwitch.el,
     actions(
-      btn('Сбросить страницу', () => resetKeys(APPEARANCE.pageKeys, false)),
-      ...(settings.userDefaults?.appearance ? [btn('Заводская страница', () => resetKeys(APPEARANCE.pageKeys, true))] : [])
+      btn(tr('Сбросить страницу', 'Reset page'), () => resetKeys(APPEARANCE.pageKeys, false)),
+      ...(settings.userDefaults?.appearance ? [btn(tr('Заводская страница', 'Factory page'), () => resetKeys(APPEARANCE.pageKeys, true))] : [])
     )
   );
 

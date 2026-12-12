@@ -1,4 +1,8 @@
-# Проверка Weavy Credits 2.2.0
+# Проверка Weavy Credits 2.3.0
+
+Команды ниже воспроизводят сборку и проверку версии 2.3.0. Сводка текущей проверки для обоих расширений находится в ASTRA_CHANGES.md в корне общего архива. Для прогона обоих интерфейсов нужен Playwright для Node.js, установленный отдельно. Из корня общего архива запустите `node Weavy_Credits/scripts/verify-pair.cjs` с переменной окружения `CHROME_PATH`, указывающей на совместимый Chromium. Флаг `--fixture` включает тестовый транспорт для среды без нативных API Chrome. Для проверки цветов на нейтральной странице второй снимок меняет только три цветовых переменных предупреждений на серые. Все остальные пиксели должны оставаться нейтральными.
+
+## Архивный результат 2.2.0
 
 Базовая версия 2.1.0 прошла 353 теста. В 2.2.0 добавлено 30 проверок учёта сессии, сметы и управления интерфейсом. Прежние тесты, эталонный набор и исходники анализатора сохранены без изменений. Использованы Node.js 24.24.0, npm 11.21.3 и Python 3.12.16.
 
@@ -24,8 +28,8 @@ TZ=America/New_York npm test
 npm run test:reference
 npm run package
 (cd downloads && sha256sum -c SHA256SUMS)
-unzip -o downloads/WEAVY-CREDITS-2.2.0.zip -d .cache/release
-(cd .cache/release/WEAVY-CREDITS-2.2.0 && sha256sum -c PACKAGE-CONTENTS.sha256)
+unzip -o downloads/WEAVY-CREDITS-2.3.0.zip -d .cache/release
+(cd .cache/release/WEAVY-CREDITS-2.3.0 && sha256sum -c PACKAGE-CONTENTS.sha256)
 ```
 
 Для отдельной проверки интерфейса нужны Playwright для Python, Pillow и браузер на Chromium. Укажите в `CHROME_BIN` полный путь к исполняемому файлу. Сценарий сохраняет снимки в `.cache/browser` или в каталог `QA_DIR`.
@@ -33,7 +37,7 @@ unzip -o downloads/WEAVY-CREDITS-2.2.0.zip -d .cache/release
 ```sh
 python3 -m pip install playwright pillow
 export CHROME_BIN=/path/to/chromium
-export EXTENSION_DIR="$PWD/.cache/release/WEAVY-CREDITS-2.2.0/extension"
+export EXTENSION_DIR="$PWD/.cache/release/WEAVY-CREDITS-2.3.0/extension"
 MOCK_MV3=1 python3 scripts/qa-browser.py
 ```
 

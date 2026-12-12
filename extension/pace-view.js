@@ -1,3 +1,4 @@
+import {capLevel} from './budget.js';
 const numbers = new Intl.NumberFormat('ru-RU', {maximumFractionDigits:2});
 export const formatCredits = n => !Number.isFinite(n) ? '—' :
   (n > 0 && n < 0.01 ? '<0,01' : numbers.format(n));
@@ -30,17 +31,31 @@ const svgElement = (tag,attrs) => {
   return node;
 };
 
-const dateText = d => d.label ? d.label+'–'+d.end : d.date.slice(8)+'.'+d.date.slice(5,7);
+const shortDate = date => date.slice(8)+'.'+date.slice(5,7);
+const dateText = d => d.label ? d.label+'–'+d.end : shortDate(d.date)+(d.endDate?'–'+shortDate(d.endDate):'');
 const dayText = d => dateText(d)+' · '+spendLabel(d);
 
-export function sparkline(days, note, caption) {
+export function sparkline(days, note, caption, prior=[], cap=null, threshold=80) {
   const chart=element('div','week-chart');
   chart.setAttribute('role','group');
   chart.setAttribute('aria-label',caption);
   const svg=svgElement('svg',{class:'burn-line',viewBox:'0 0 280 42','aria-hidden':'true',focusable:'false'});
   chart.append(svg);
-  svg.append(svgElement('path',{class:'burn-base',d:'M20 36 H260'}));
-  const peak=Math.max(0,...days.map(d=>Number.isFinite(d.credits)?d.credits:0));
+  chart.style.gridTemplateColumns='repeat('+days.length+',minmax(0,1fr))';
+  const position = i => (i+.5)*280/days.length;
+  svg.append(svgElement('path',{class:'burn-base',d:'M'+position(0)+' 36 H'+position(days.length-1)}));
+  const peak=Math.max(0,...[...days,...prior].map(d=>Number.isFinite(d.credits)?d.credits:0));
+  const height = d => peak ? 36-30*(d.credits/peak) : 36;
+  let previousPath='', join=false;
+  prior.forEach((d,i)=>{
+    if (!Number.isFinite(d.credits)) { join=false; return; }
+    const x=position(i), y=height(d);
+    previousPath+=(join?' L':' M')+x+' '+y.toFixed(3);
+    svg.append(svgElement('rect',{x:x-2,y:y-2,width:4,height:4,class:'burn-prior-dot'}));
+    join=true;
+  });
+  if(previousPath)svg.append(svgElement('path',{class:'burn-prior',d:previousPath.trim()}));
+  const comparison = i => dayText(days[i])+(prior[i]?' / '+dayText(prior[i]):'');
   const line=svgElement('path',{class:'burn-path'});
   svg.append(line);
   let path='', connected=false;
@@ -51,24 +66,28 @@ export function sparkline(days, note, caption) {
       button.classList.toggle('is-current',i===index);
       dot?.setAttribute('r',i===index?'4.2':'2.6');
     });
-    note.textContent=days[index]?dayText(days[index]):fallback;
+    note.textContent=days[index]?comparison(index):fallback;
   }
   days.forEach((d,i)=>{
-    const x=20+i*40, priced=Number.isFinite(d.credits);
-    const y=priced && peak?36-30*(d.credits/peak):36;
+    const x=position(i), priced=Number.isFinite(d.credits);
+    const y=priced ? height(d) : 36;
+    const c=d.cumulative;
+    const level=c && capLevel(cap,c.credits,c.high,c.unknown,threshold);
     const state=priced?(d.credits===0?'zero':'priced'):d.runs?'unknown':'empty';
     let dot;
     if (priced) {
       path+=(connected?' L':' M')+x+' '+y.toFixed(3);
       dot=svgElement('circle',{cx:x,cy:y,r:2.6,class:'burn-dot'+(d.hasEstimate?' is-estimate':'')});
+      if(level)dot.setAttribute('data-level',level);
       svg.append(dot);
     }
     connected=priced;
     const button=element('button','day-column');
     button.type='button';
     button.dataset.state=state;
-    button.setAttribute('aria-label',dayText(d));
-    const label=d.label||d.date.slice(8);
+    const status=level && priced ? ' · '+({ok:'в пределах бюджета',warn:'риск по бюджету',over:'лимит достигнут'})[level] : '';
+    button.setAttribute('aria-label',comparison(i)+status);
+    const label=d.label||d.date.slice(8)+(d.endDate?'–'+d.endDate.slice(8):'');
     button.append(element('small','',label+(d.unknown?' ?':'')));
     button.tabIndex=i===days.length-1?0:-1;
     nodes.push({button,dot});
@@ -94,21 +113,77 @@ export function sparkline(days, note, caption) {
   return chart;
 }
 
-export function paceView(p,trend=null) {
+// Local to the open document. Switching the chart never changes the
+// underlying project selection, report period, session or export scope.
+let period = 7;
+
+function changeLabel(value) {
+  if (!Number.isFinite(value)) return '';
+  if (!value) return '0%';
+  return (value>0?'+':'−')+formatCredits(Math.abs(value))+'%';
+}
+
+export function paceView(p,trend=null,threshold=80) {
   const box=element('div','runway');
-  const days=trend?.days||p.days;
-  const caption=trend?'Расход за интервалы по '+trend.minutes+' мин.':'Расход за семь календарных дней, включая сегодня';
-  if (!trend) {
-    const metrics=element('div','runway-metrics');
-    for(const [label,n] of [['В день · 7 дн.',p.daily],['За запуск',p.perRun]]) {
+  if (trend) {
+    box.classList.add('session-trend');
+    const caption='Расход за интервалы по '+trend.minutes+' мин.';
+    const note=element('div','runway-note',caption);
+    box.append(sparkline(trend.days,note,caption),note,details(trend.days,true));
+    return box;
+  }
+  const header=element('div','trend-head');
+  const controls=element('div','trend-period');
+  controls.setAttribute('role','group');
+  controls.setAttribute('aria-label','Период сравнения расходов');
+  const buttons=[7,30].map(n=>{
+    const button=element('button','',n+' дней');
+    button.type='button';
+    button.setAttribute('aria-label','Сравнить два периода по '+n+' дней');
+    button.dataset.reportAction='trend'+n;
+    button.addEventListener('click',()=>{period=n;draw();});
+    button.addEventListener('keydown',e=>{
+      if(e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowRight','ArrowLeft'].includes(e.code))return;
+      e.preventDefault();
+      const other=buttons[n===7?1:0];
+      other.focus();other.click();
+    });
+    controls.append(button);
+    return button;
+  });
+  const metrics=element('div','runway-metrics');
+  const graph=element('div','trend-plot');
+  header.append(controls,metrics);
+  box.append(header,graph);
+  function draw(){
+    const monthly=period===30;
+    const days=monthly?p.monthDays:p.days, prior=monthly?p.priorMonthDays:p.priorDays;
+    const current=monthly?p.month:p.week, previous=monthly?p.priorMonth:p.previous;
+    const caption='Последние '+period+' дн. и предыдущие '+period+' дн.';
+    buttons.forEach((button,i)=>button.setAttribute('aria-pressed',String(monthly===!!i)));
+    metrics.replaceChildren();
+    for(const [label,n] of [['В день',current.priced?current.credits/period:null],
+      ['За запуск',current.priced?current.credits/current.priced:null]]) {
       const cell=element('div','runway-stat');
       cell.append(element('span','',label),element('strong','',n===null?'—':'≈ '+formatCredits(n)+' кр.'));
       metrics.append(cell);
     }
-    box.append(metrics);
-  } else box.classList.add('session-trend');
-  const note=element('div','runway-note',trend?caption:paceHint(p));
-  box.append(sparkline(days,note,caption),note);
+    const legend=element('div','trend-legend');
+    legend.setAttribute('aria-live','polite');
+    legend.append(element('strong','',spendLabel(current)),element('span','','ранее '+spendLabel(previous)));
+    const delta=changeLabel(monthly?p.monthChange:p.change);
+    if (delta)legend.append(element('b','trend-change',delta));
+    const note=element('div','runway-note',monthly?'По 5 дней · последние 30 дн. и предыдущие 30 дн.':paceHint(p));
+    const expanded=graph.querySelector('details')?.open;
+    const explain=details(days,false,prior,p,threshold);
+    if(expanded)explain.open=true;
+    graph.replaceChildren(legend,sparkline(days,note,caption,prior,p.cap,threshold),note,explain);
+  }
+  draw();
+  return box;
+}
+
+function details(days, trend, prior, p, threshold) {
   const explain=element('details','pace-info');
   if (trend) {
     explain.append(element('summary','','Как считается сессия'),
@@ -116,12 +191,28 @@ export function paceView(p,trend=null) {
       element('p','','При закрытии вкладки её затраты остаются в сессии до перезапуска браузера или перезагрузки расширения. График разбит на семь интервалов до текущего момента.'));
   } else {
     explain.append(element('summary','','Как рассчитан темп'),
-      element('p','','Сумма по доступным записям за 7 календарных дней, включая сегодня, делится на 7. За запуск — среднее по записям с ценой. Для диапазонов берём середину. День без записей не подтверждает нулевой расход.'),
+      element('p','','Расход за '+period+' календарных дней, включая сегодня, делится на '+period+'. За запуск — среднее по записям с ценой. Для диапазонов берём середину. День без записей не подтверждает нулевой расход.'),
+      element('p','','Пунктир и квадраты показывают предыдущие '+period+' дней в том же масштабе. Сегодняшний день ещё не завершён. Процент скрыт при неполных данных или нулевой базе.'),
       element('p','','Прогноз использует остаток бюджета за весь период. Нужны два дня с ценой, положительный темп и записи без пропусков цены и даты. История Weavy может быть неполной.'));
-    if(p.change!==null)explain.append(element('p','','Изменение к прошлым 7 дням — '+(p.change>0?'+':'')+formatCredits(p.change)+'%.'));
+    if(p.cap!=null)explain.append(element('p','',p.undatedRuns||p.future?'Цвет лимита отключён из-за пропусков или будущих дат.':
+      'Цвет точки учитывает весь расход на конец интервала. Зелёный — ниже порога, жёлтый — от '+formatCredits(threshold)+'%, при риске или неизвестной цене, красный — лимит достигнут.'));
   }
   explain.append(element('p','','Закрашенная точка — факт, контур — оценка. Пропуск означает отсутствие цены или записей. Стрелки ← → показывают значения.'));
-  for (const d of days) explain.append(element('div','day-detail',dayText(d)));
-  box.append(explain);
-  return box;
+  days.forEach((d,i)=>explain.append(element('div','day-detail',dayText(d)+(prior?.[i]?' / '+dayText(prior[i]):''))));
+  return explain;
+}
+
+export function budgetLabel(a,compact=false) {
+  const amount=formatCredits(Math.abs(a.remaining));
+  const percent=a.pct===null?'':formatCredits(a.pct)+'%';
+  const label={
+    unpriced:'Нет расчёта',
+    spent:'Лимит исчерпан',
+    over:(compact?'Сверх ':'Сверх бюджета ')+amount+' кр.',
+    range:compact?'Риск':'Верхняя граница достигает лимита',
+    partial:'Без цены · '+a.unknown,
+    threshold:compact?'Порог':'Достигнут порог '+formatCredits(a.threshold)+'%',
+    safe:compact?'Остаток '+amount:'Остаток '+amount+' кр.'
+  }[a.reason];
+  return [label,percent].filter(Boolean).join(' · ');
 }

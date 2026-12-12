@@ -91,6 +91,19 @@ function allocate(groups,total,unit,scale,column) {
   total[column] = fixed(cents,2,false);
 }
 
+// Round half up on scaled integers. A missing denominator has no value,
+// including shares of a zero total and averages of entirely unpriced lines.
+function ratio(n,d,places=2) {
+  if (!d) return null;
+  return fixed((n*pow(places)+d/2n)/d,places);
+}
+
+function amount(credits,unit,scale) {
+  if (!unit) return null;
+  const divisor=unit[1]*pow(scale);
+  return fixed((credits*unit[0]*100n+divisor/2n)/divisor,2,false);
+}
+
 const bucket = model => ({model,runs:0,priced:0,unknown:0,actualCount:0,estimateCount:0,
   actual:0n,estimate:0n,low:0n,high:0n,credits:0n,usd:null,rub:null});
 
@@ -137,9 +150,22 @@ export function buildPitch(rows, settings, {scope='history',period='all',mapping
     model:b.model, runs:b.runs, actualCount:b.actualCount, estimateCount:b.estimateCount, unknown:b.unknown,
     actual:b.actualCount?fixed(b.actual,scale):null, estimate:b.estimateCount?fixed(b.estimate,scale):null,
     low:b.priced?fixed(b.low,scale):null, high:b.priced?fixed(b.high,scale):null,
-    credits:b.priced?fixed(b.credits,scale):null, usd:b.usd, rub:b.rub
+    credits:b.priced?fixed(b.credits,scale):null, usd:b.usd, rub:b.rub,
+    priced:b.priced,
+    coveragePct:ratio(BigInt(b.priced)*100n,BigInt(b.runs)),
+    sharePct:b.priced?ratio(b.credits*100n,total.credits):null,
+    averageCredits:ratio(b.credits,BigInt(b.priced)*pow(scale),4),
+    averageUsd:rate.usd?ratio(b.credits*rate.usd[0],BigInt(b.priced)*rate.usd[1]*pow(scale),4):null,
+    averageRub:rate.rub?ratio(b.credits*rate.rub[0],BigInt(b.priced)*rate.rub[1]*pow(scale),4):null
   });
-  return {scope:plan?'План до запуска':SCOPES[scopeOf(scope)],period:plan?'Прогноз':PERIOD_FILTERS.find(p=>p.id===period)?.label || 'Всё время',
+  const range = {};
+  for (const currency of ['usd','rub']) {
+    range[currency] = {
+      low:total.priced?amount(total.low,rate[currency],scale):null,
+      high:total.priced?amount(total.high,rate[currency],scale):null
+    };
+  }
+  return {schemaVersion:1,kind:plan?'plan':'history',range,scope:plan?'План до запуска':SCOPES[scopeOf(scope)],period:plan?'Прогноз':PERIOD_FILTERS.find(p=>p.id===period)?.label || 'Всё время',
     coverage:plan?'Предварительная смета':'Частичная история',
     basis:rate.basis, exchange:rate.exchange, models:list.map(format), total:format(total)};
 }
@@ -157,17 +183,51 @@ const columns = [
   ['estimate','Оценка, кр.'],['low','Мин., кр.'],['high','Макс., кр.'],
   ['credits','Итого, кр.'],['usd','USD'],['rub','RUB']
 ];
+const details = [
+  ['priced','С ценой'],['coveragePct','Покрытие, %'],['sharePct','Доля затрат, %'],
+  ['averageCredits','Кр. за запуск'],['averageUsd','USD за запуск'],['averageRub','RUB за запуск']
+];
+
+// Serialize only the aggregate schema, even if the caller adds local metadata
+// to the worker response. No free-form project names, settings or input rows.
+export function pitchJson(pitch) {
+  const keys=[...columns,...details,['actualCount'],['estimateCount']].map(([key])=>key);
+  const line = b=>Object.fromEntries(keys.map(key=>[key,b[key]]));
+  const bounds = ({low,high})=>({low,high});
+  const {kind,scope,period,basis,exchange,coverage,range}=pitch;
+  return JSON.stringify({
+    schema:'weavy-credits-pitch',schemaVersion:1,kind,scope,period,basis,exchange,coverage,
+    method:{credits:'net_actual_plus_estimate_midpoints',averages:'priced_runs_only',
+      currencyRounding:'half_up_largest_remainder',amounts:'decimal_strings',missing:null},
+    range:{usd:bounds(range.usd),rub:bounds(range.rub)},
+    total:line(pitch.total),models:pitch.models.map(line)
+  },null,2)+'\n';
+}
+
 export function pitchMarkdown(pitch) {
   const row = cells=>'| '+cells.join(' | ')+' |';
-  const data = item=>columns.map(([key])=>item[key]??'—');
-  const {scope,period,basis,exchange,models,total}=pitch;
+  function table(fields) {
+    const data = item=>fields.map(([key])=>item[key]??'—');
+    return [row(fields.map(([,label])=>label)),row(fields.map((_,i)=>i?'---:':':---')),
+      ...pitch.models.map(item=>row(data(item))),row(data(pitch.total).map(v=>'**'+v+'**'))];
+  }
+  const {scope,period,basis,exchange,total,range}=pitch;
+  const values = [['credits','кр.'],['usd','USD'],['rub','RUB']]
+    .filter(([key])=>total[key]!=null).map(([key,label])=>total[key]+' '+label);
+  const limits = ['usd','rub'].filter(k=>range[k].low!=null)
+    .map(k=>range[k].low+'–'+range[k].high+' '+k.toUpperCase());
   return [
-    '# Смета генераций Weavy','',scope+' · '+period,'',basis+' · '+exchange,'',
-    row(columns.map(([,label])=>label)), row(columns.map((_,i)=>i?'---:':':---')),
-    ...models.map(item=>row(data(item))),row(data(total).map(v=>'**'+v+'**')),'',
-    'Подтверждённые списания с учётом возвратов — '+total.actualCount+'. По тарифу — '+total.estimateCount+'. Без цены — '+total.unknown+'.',
-    pitch.coverage+'. В итог входят известные суммы и середины тарифных диапазонов. Запуски без цены исключены.',
-    'Валюты рассчитаны по указанным ставкам. Округление до копеек и центов выполнено по общей сумме.',''
+    '# Смета генераций Weavy','',scope+' · '+period+' · '+pitch.coverage,'',
+    values.length?'**'+values.join(' · ')+'**':'**Нет запусков с известной ценой.**','',
+    'С ценой '+total.priced+' из '+total.runs+' ('+total.coveragePct+'%). Без цены — '+total.unknown+'.','',
+    ...(total.low!==total.high?['Диапазон по известным ценам — '+[total.low+'–'+total.high+' кр.',...limits].join(' · ')+'.','']:[]),
+    '## Расходы по моделям','',...table(columns),'',
+    '## Стоимость одного запуска','',...table([columns[0],...details]),'',
+    'Доли рассчитаны от общей стоимости, средние — только по запускам с ценой. Прочерк означает отсутствие данных.','',
+    '## Основа расчёта','',basis+' · '+exchange,'',
+    'Подтверждённые списания с учётом возвратов — '+total.actualCount+'. По тарифу — '+total.estimateCount+'.',
+    'В итог входят известные суммы и середины тарифных диапазонов. Запуски без цены исключены.',
+    'Валюты округлены до копеек и центов по общей сумме. Доли округлены независимо.',''
   ].join('\n');
 }
 export function pitchCsv(pitch) {
@@ -176,18 +236,26 @@ export function pitchCsv(pitch) {
     const value=String(v??'');
     return '"'+(/^[\s]*[=+@-]/.test(value)?"'":'')+value.replaceAll('"','""')+'"';
   }).join(',');
+  const {usd,rub}=pitch.range;
   return '\uFEFF'+[
-    row([...cols.map(([,label])=>label),'Срез','Период','Цена кредита','Курс','Охват']),
+    row([...cols.map(([,label])=>label),'Срез','Период','Цена кредита','Курс','Охват',
+      ...details.map(([,label])=>label),'Итог мин. USD','Итог макс. USD','Итог мин. RUB','Итог макс. RUB']),
     ...[...pitch.models,pitch.total].map(item=>row([...cols.map(([key])=>item[key]),
-      pitch.scope,pitch.period,pitch.basis,pitch.exchange,pitch.coverage+' · середины диапазонов']))
+      pitch.scope,pitch.period,pitch.basis,pitch.exchange,pitch.coverage+' · середины диапазонов',
+      ...details.map(([key])=>item[key]),...(item===pitch.total?[usd.low,usd.high,rub.low,rub.high]:[null,null,null,null])]))
   ].join('\r\n')+'\r\n';
 }
+
+const formats=new Map([
+  ['csv',['text/csv',pitchCsv]],['md',['text/markdown',pitchMarkdown]],['json',['application/json',pitchJson]]
+]);
 export function downloadPitch(pitch,format) {
-  const csv = format==='csv';
-  const blob = new Blob([csv?pitchCsv(pitch):pitchMarkdown(pitch)],
-    {type:(csv?'text/csv':'text/markdown')+';charset=utf-8'});
+  if (!formats.has(format)) throw Error('Неизвестный формат сметы');
+  const [mime,render]=formats.get(format);
+  const blob = new Blob([render(pitch)],{type:mime+';charset=utf-8'});
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'weavy-credits-pitch.'+(csv?'csv':'md');
-  try { a.click(); } finally { setTimeout(()=>URL.revokeObjectURL(a.href),10000); }
+  const url=URL.createObjectURL(blob);
+  a.href = url;
+  a.download = 'weavy-credits-pitch.'+format;
+  try { a.click(); } finally { setTimeout(()=>URL.revokeObjectURL(url),10000); }
 }

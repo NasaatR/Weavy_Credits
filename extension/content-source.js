@@ -1,3 +1,5 @@
+import {budgetAlert} from './budget.js';
+import {budgetLabel} from './pace-view.js';
 import {APPEARANCE} from './appearance.js';
 import {safeUrl} from './core.js';
 import {fileSummary} from './summary.js';
@@ -139,13 +141,13 @@ import DOCK_CSS from './dock.css';
   view.stack.hidden=!s.showCredits&&view.prices.hidden;
   view.pace.hidden=!s.showCredits||pace.daily===null;
   setText(view.pace,'≈ '+fmt(pace.daily)+' кр./дн. · 7 дн.'+(pace.runway!==null?' · запас ≈ '+fmt(pace.runway)+' дн.':''));
-  view.budgetFlag.hidden=true;
-  if(budget!==null&&total!==null){
-   const pct=budget>0?total/budget*100:total>0?100:0;
-   const warn=pace.risk!=='ok'||pct>=(s.budgetAlertPercent??80);
-   view.budgetFlag.hidden=!warn;
-   view.budgetFlag.dataset.level=pace.risk==='over'?'over':'warn';
-   setText(view.budgetFlag,pace.risk==='range'?'Риск':pace.risk==='over'?'Сверх '+fmt(total-budget):pace.risk==='spent'?'Лимит':fmt(pct)+'%');
+  const alert=budgetAlert(budget,sum,s.budgetAlertPercent);
+  view.budgetFlag.hidden=!alert;
+  if(alert){
+   view.budgetFlag.dataset.level=alert.level;
+   view.budgetFlag.setAttribute('role','status');
+   view.budgetFlag.title=budgetLabel(alert);
+   setText(view.budgetFlag,alert.reason==='safe'?'Лимит · '+fmt(alert.pct)+'%':budgetLabel(alert,true));
   }
   dock.title=fk?'Факт '+sum.actualCount+' · по тарифу '+sum.estimateCount+' · без цены '+sum.unknown+
    (budget!==null?' · бюджет '+fmt(budget)+' кр.':'')+'\n'+paceHint(pace)+'\nИстория частичная. Для диапазонов показана середина.':'Файл ещё не определён. Откройте отчёт.';

@@ -61,6 +61,7 @@ buffer = io.BytesIO()
 with ZipFile(buffer, 'w', compression=ZIP_DEFLATED, compresslevel=9) as archive:
     for relative, data in files:
         info = ZipInfo(f'{name}/{relative}', date_time=(2026, 1, 1, 0, 0, 0))
+        info.create_system = 3
         info.compress_type = ZIP_DEFLATED
         info.external_attr = 0o100644 << 16
         archive.writestr(info, data, compresslevel=9)

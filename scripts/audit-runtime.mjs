@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const root=new URL('../extension/',import.meta.url),manifest=JSON.parse(fs.readFileSync(new URL('manifest.json',root)));
+assert.equal(manifest.manifest_version,3);
+assert.deepEqual(manifest.background,{service_worker:'worker.js',type:'module'});
+for (const entry of manifest.content_scripts) {
+  assert.deepEqual(entry.matches,['https://app.weavy.ai/*']);
+  for(const file of entry.js)assert.ok(fs.existsSync(new URL(file,root)),file);
+}
 assert.deepEqual(manifest.permissions,['sidePanel','storage'],'Unexpected permission expansion');
 assert.deepEqual(manifest.host_permissions,['https://app.weavy.ai/*','https://www.cbr.ru/*']);
 assert.equal(manifest.content_security_policy.extension_pages,"script-src 'self'; object-src 'none'");
@@ -32,8 +38,20 @@ for(const page of [manifest.action.default_popup,manifest.side_panel.default_pat
 // Guard literal colors across all states, including rules inactive in browser QA.
 const styles=fs.readdirSync(root).filter(n=>n.endsWith('.css'));
 for(const name of styles){
- const css=fs.readFileSync(new URL(name,root),'utf8').replace(/\/\*[\s\S]*?\*\//g,'');
+ let css=fs.readFileSync(new URL(name,root),'utf8').replace(/\/\*[\s\S]*?\*\//g,'');
  assert.ok(!/\bborder-(?:left|inline-start)(?:-[a-z]+)?\s*:/i.test(css),name+' unilateral border');
+ // Only named budget colors on theme roots may be chromatic. Check all
+ // other literals, including extra declarations on the same selectors.
+ if(['pace.css','dock.css'].includes(name)){
+  css=css.replace(/([^{}]+)\{([^{}]*)\}/g,(rule,selector,body)=>{
+   if(!/^(:root(\.light)?|:host)$/.test(selector.trim()))return rule;
+   const palette=selector.includes('.light')?{ok:'006c43',warn:'885000',over:'b51a36'}:{ok:'50dc9a',warn:'ffc257',over:'ff8088'};
+   return selector+'{'+body.replace(/--cap-(ok|warn|over)\s*:\s*#([\da-f]{6})\b/gi,(declaration,key,hex)=>{
+    assert.equal(hex.toLowerCase(),palette[key],name+' budget color');
+    return '--cap-'+key+':currentColor';
+   })+'}';
+  });
+ }
  for(const [,hex]of css.matchAll(/#([a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})\b/gi)){
   const [r,g,b]=hex.toLowerCase().match(hex.length>4?/../g:/./g);
   assert.ok(r===g&&g===b,name+' non-neutral #'+hex);
@@ -50,4 +68,4 @@ for(const name of fs.readdirSync(root,{recursive:true}).filter(n=>n.endsWith('.j
  for(const [,ref]of code.matchAll(/(?:from\s*|import\s*)['"](\.[^'"]+)['"]/g))assert.ok(fs.existsSync(new URL(ref,new URL(name,root))),name+' → '+ref);
  count++;
 }
-console.log(`Runtime audit: ${count} JS files, ${styles.length} stylesheets; neutral color literals, local imports, CSP, permissions and executable-code checks passed. This is not an antivirus verdict.`);
+console.log(`Runtime audit: ${count} JS files, ${styles.length} stylesheets; neutral chrome and scoped budget palette, local imports, CSP, permissions and executable-code checks passed. This is not an antivirus verdict.`);

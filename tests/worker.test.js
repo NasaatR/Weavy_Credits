@@ -178,3 +178,16 @@ test('page adapter receipts must match configured debit and refund field pairs',
  assert.match((await receive([debit,{...debit,id:'another'}])).error,/адаптера/);
  assert.equal((await receive([debit])).count,1);
 });
+
+test('scoped cap compare-and-set rejects stale saves, page requests and empty or missing projects',async()=>{
+ const files=[fileKey(r())],index=JSON.stringify(files);
+ const original=(await send({type:'get'})).state.budgets[index]??null;
+ const request={type:'budget',files,amount:17,expected:original};
+ assert.ok((await send(request,page(11))).error);
+ assert.ok((await send({...request,files:[]})).error);
+ assert.ok((await send({...request,files:['missing']})).error);
+ assert.ok((await send(request)).ok);
+ assert.ok((await send({...request,amount:19})).error);
+ assert.equal((await send({type:'get'})).state.budgets[index],17);
+ assert.ok((await send({...request,amount:original,expected:17})).ok);
+});

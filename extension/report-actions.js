@@ -11,7 +11,7 @@ const make = (tag, cls, label) => {
 const commands = [
   ['history','KeyH','Сохранённая история'],['session','KeyE','Новые запуски во всех вкладках'],
   ['tab','KeyW','Новые запуски в исходной вкладке'],['md','KeyM','Скачать смету Markdown'],
-  ['csv','KeyX','Скачать смету CSV']
+  ['csv','KeyX','Скачать смету CSV'],['json','KeyJ','Скачать смету JSON']
 ];
 
 function action(id,label,callback) {
@@ -84,7 +84,7 @@ export function pitchBar(callback) {
   box.setAttribute('aria-label','Скачать смету по моделям для выбранного итога');
   const label=make('div','pitch-info');
   label.append(make('strong','','Смета по моделям'),make('span','','Без имён и ID'));
-  box.append(label,action('md','Markdown',callback),action('csv','CSV',callback));
+  box.append(label,action('md','Markdown',callback),action('csv','CSV',callback),action('json','JSON',callback));
   return box;
 }
 
