@@ -1,7 +1,7 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{color-scheme:dark;--bg:#1e1e1e;--text:#fff;--surface:#292929;--muted:#bbb;--accent:#fff;--accent-text:#141414;--border:#ffffff25;--small:12px}
-body{width:374px;margin:0;background:var(--bg);color:var(--text);font:14px/1.36 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scrollbar-color:var(--muted) var(--bg)}
+body{width:var(--popup-w,374px);margin:0;background:var(--bg);color:var(--text);font:14px/1.36 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scrollbar-color:var(--muted) var(--bg)}
 header,.actions,.spread{display:flex;align-items:center;gap:7px}
 header{padding:14px 16px 10px}
 .mark{width:28px;height:28px;display:grid;place-items:center;flex:none;border-radius:8px;font-weight:840;letter-spacing:-1px;background:var(--text);color:var(--bg)}
@@ -72,7 +72,7 @@ footer{padding-block:8px 5px}
 #quick-settings{font-size:12px;background:none;border-color:transparent;min-height:26px;padding:2px 6px}
 #quick-settings:hover{background:var(--surface)}
 #version{white-space:nowrap}
-dialog{max-width:calc(100vw - 24px);width:350px;max-height:calc(100vh - 24px);overflow:auto;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:14px;box-shadow:0 10px 40px #0004;padding:14px}
+dialog{max-width:calc(var(--popup-w,374px) - 24px);width:350px;max-height:calc(100vh - 24px);overflow:auto;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:14px;box-shadow:0 10px 40px #0004;padding:14px}
 dialog::backdrop{background:#0008}
 dialog h2{margin:0;font-size:16px}
 dialog p,dialog .small{font-size:12px;color:var(--muted)}
@@ -108,8 +108,10 @@ dialog input[aria-invalid=true]{outline:1px dashed var(--text)}
   #amount,#currency,select{transition:color .14s,background-color .14s}
 }
 
-/* The header and actions stay reachable even with expanded trends or long amounts. */
-body { width:min(374px,100%); max-height:min(600px,100dvh); display:flex; flex-direction:column; }
+/* Keep fixed frame-0 intrinsic width/height bounds for Chrome AutoResize;
+   popup.js adapts --popup-w / --popup-h for narrow or short viewports after load. */
+html, body { width:var(--popup-w,374px); }
+body { max-height:var(--popup-h,600px); display:flex; flex-direction:column; overflow:hidden; }
 header,footer { flex:none; }
 main { min-height:0; overflow:auto; scrollbar-width:thin; overscroll-behavior:contain; }
 main:focus-visible { outline-offset:-2px; }

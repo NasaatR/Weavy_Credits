@@ -11,7 +11,40 @@ import {formatCredits as fmt,spendLabel,paceView,paceHint} from './pace-view.js'
 
 const $ = id=>document.getElementById(id);
 const names = {dark:'Тёмная', light:'Светлая', system:'Системная'};
+const POPUP_W = 374, POPUP_H = 600;
 let tab, chosen, data, seq=0, timer, scope='history', switching=false;
+let boundsTimer=null, settleTimer=null, closed=false;
+function syncPopupBounds() {
+  const rootStyle=document.documentElement?.style;
+  if(!rootStyle)return;
+  const w=Number(globalThis.innerWidth)||0,h=Number(globalThis.innerHeight)||0;
+  if(w>=240&&w<POPUP_W)rootStyle.setProperty('--popup-w',w+'px');
+  else if(w>=POPUP_W)rootStyle.removeProperty('--popup-w');
+  if(h>=POPUP_H){
+    rootStyle.removeProperty('--popup-h');
+  }else if(h>=200){
+    rootStyle.removeProperty('--popup-h');
+    const naturalH=Math.max(
+      document.documentElement?.scrollHeight||0,
+      document.body?.scrollHeight||0
+    );
+    if(naturalH>h)rootStyle.setProperty('--popup-h',h+'px');
+  }
+}
+const isExtPopup=globalThis.location?.protocol==='chrome-extension:';
+if(!isExtPopup)syncPopupBounds();
+else boundsTimer=setTimeout(()=>{boundsTimer=null;if(!closed)syncPopupBounds();},160);
+const onWinResize=()=>{if(closed||isExtPopup&&boundsTimer!==null)return;syncPopupBounds();};
+const schedulePopupBounds=()=>{
+  if(closed)return;
+  if(!isExtPopup){syncPopupBounds();return;}
+  if(boundsTimer!==null)return;
+  clearTimeout(settleTimer);
+  settleTimer=setTimeout(()=>{settleTimer=null;if(!closed)syncPopupBounds();},160);
+};
+globalThis.addEventListener?.('resize',onWinResize);
+const mainEl=document.querySelector('main');
+mainEl?.addEventListener('toggle',schedulePopupBounds,true);
 function selectScope(next) {
   if(scope===next) return;
   scope=next;
@@ -69,7 +102,7 @@ function draw() {
   const history=scope==='history';
   document.querySelector('.periods').hidden=!history;
   if(!history && fk && !sum.total)$('empty').textContent=sessionNote(scope,data.session)+'. Пока нет новых запусков с датой. Импорт и старая история не учитываются.';
-  if($('metrics').hidden)return;
+  if($('metrics').hidden){schedulePopupBounds();return;}
   $('basis').textContent=(sum.estimateCount?'Оценка расхода':sum.actualCount?'Списания с учётом возвратов':'Расход неизвестен')+' · '+(history?'вся история файла':sessionNote(scope,data.session));
   const unit=document.createElement('small');unit.textContent=' кр.';
   $('amount').replaceChildren((sum.estimateCount?'≈ ':'')+fmt(total),unit);
@@ -99,6 +132,7 @@ function draw() {
   if(action?.startsWith('trend'))$('pace').querySelector('[data-report-action="'+action+'"]')?.focus({preventScroll:true});
   if(index>=0)document.querySelectorAll('.day-column')[index]?.focus({preventScroll:true});
   if(expanded)$('pace').querySelector('details').open=true;
+  schedulePopupBounds();
 }
 async function refresh(switchFile=false){
   const request=++seq;
@@ -177,7 +211,11 @@ const changed=m=>{
 preference.addEventListener('change',applyTheme);
 chrome.runtime.onMessage.addListener(changed);
 window.addEventListener('pagehide',()=>{
-  seq++;clearTimeout(timer);preference.removeEventListener('change',applyTheme);
+  closed=true;seq++;clearTimeout(timer);clearTimeout(boundsTimer);boundsTimer=null;
+  clearTimeout(settleTimer);settleTimer=null;
+  globalThis.removeEventListener?.('resize',onWinResize);
+  mainEl?.removeEventListener('toggle',schedulePopupBounds,true);
+  preference.removeEventListener('change',applyTheme);
   chrome.runtime.onMessage.removeListener(changed);
 },{once:true});
 try{

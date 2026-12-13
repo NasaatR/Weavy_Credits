@@ -1,7 +1,7 @@
 # WEAVY CREDITS
 
 [![CI](https://github.com/NasaatR/Weavy_Credits/actions/workflows/check.yml/badge.svg)](https://github.com/NasaatR/Weavy_Credits/actions/workflows/check.yml)
-![Release v2.3.0](https://img.shields.io/badge/release-v2.3.0-181818?style=flat-square&labelColor=353535)
+![Release v2.3.1](https://img.shields.io/badge/release-v2.3.1-181818?style=flat-square&labelColor=353535)
 ![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-181818?style=flat-square&labelColor=353535)
 ![RU / EN settings](https://img.shields.io/badge/settings-RU%20%2F%20EN-181818?style=flat-square&labelColor=353535)
 
@@ -10,6 +10,10 @@
 Chrome Manifest V3 extension for tracking and estimating credit usage from saved Weavy (`app.weavy.ai`) generations. Confirmed debits/refunds and catalog estimates have separate audit entries. The main UI displays one midpoint estimate while unpriced runs remain explicitly uncounted. Reports are in Russian. Settings support Russian and English.
 
 ---
+
+## What changed in 2.3.1
+
+Fixed Chrome MV3 toolbar popup clipping (`AutoResize` deadlock) when Chromium bootstraps a popup at `25×25` or `100×100`: added a synchronous frame-0 `<style>` in `popup.html` with fixed `374px` intrinsic width (`--popup-w`), removed `min(374px,100%)` and `100dvh` from `popup.css`, deferred narrow/short viewport clamping in `popup.js` (`syncPopupBounds()` after `160ms` on `chrome-extension:`), and added a live Chromium Playwright regression test (`scripts/test-popup-autoresize.py`, wired into `tests/popup-autoresize.test.js`).
 
 ## What changed in 2.3.0
 
@@ -35,11 +39,11 @@ Daily pace divides the last seven local calendar days of priced activity by seve
 
 ## Download and install
 
-Version **2.3.0**, Chrome **116+**. **[Download the ready-to-load ZIP](downloads/WEAVY-CREDITS-2.3.0.zip)** (`SHA256SUMS` verified in `downloads/`). The archive contains **`WEAVY-CREDITS-2.3.0/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (unpacked developer extension, not Chrome Web Store signed; no build tools required to install).
+Version **2.3.1**, Chrome **116+**. **[Download the ready-to-load ZIP](downloads/WEAVY-CREDITS-2.3.1.zip)** (`SHA256SUMS` verified in `downloads/`). The archive contains **`WEAVY-CREDITS-2.3.1/extension/`**, `INSTALL.txt`, `THIRD_PARTY_NOTICES.md`, and `PACKAGE-CONTENTS.sha256` (unpacked developer extension, not Chrome Web Store signed; no build tools required to install).
 
 1. Extract the archive completely.
 2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
-3. Select the extracted **`WEAVY-CREDITS-2.3.0/extension`** directory, reload an open `https://app.weavy.ai/` project, and open its saved history.
+3. Select the extracted **`WEAVY-CREDITS-2.3.1/extension`** directory, reload an open `https://app.weavy.ai/` project, and open its saved history.
 4. Click the toolbar icon and choose **Весь отчёт**. Unpriced models expose an inline searchable picker directly under the total; selecting a model applies immediately for equivalent names or as a node/run exception.
 
 **Updating:** back up data in Settings, replace all files in the existing **`extension`** directory, click **Reload** in `chrome://extensions`, and reload open Weavy tabs. Keep the installed extension directory to preserve local history.
@@ -118,6 +122,6 @@ npm run preview      # synthetic UI server at http://127.0.0.1:18765 (?width=320
 npm run package      # deterministic ZIP in downloads/
 ```
 
-See [the 2.3.0 test record](docs/TESTING.md) for reproduction steps, browser coverage and limitations.
+See [the 2.3.1 test record](docs/TESTING.md) for reproduction steps, browser coverage and limitations.
 
 Maintained by [NasaatR](https://github.com/NasaatR). Made by Nasaat. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

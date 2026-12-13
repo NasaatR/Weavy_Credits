@@ -122,7 +122,8 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     else:
         worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
         root = worker.url.rsplit("/", 1)[0] + "/"
-        assert worker.evaluate("chrome.runtime.getManifest().version") == '2.3.0'
+        expected_version = json.loads((Path(__file__).resolve().parents[1] / "package.json").read_text(encoding="utf-8"))["version"]
+        assert worker.evaluate("chrome.runtime.getManifest().version") == expected_version
         assert worker.evaluate("chrome.action.getPopup({})") == root+"popup.html"
         worker.evaluate("chrome.storage.session.set({fxLastAttempt: Date.now()})")
     site = context.new_page()

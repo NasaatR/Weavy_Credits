@@ -1,7 +1,7 @@
-# WEAVY CREDITS 2.3.0
+# WEAVY CREDITS 2.3.1
 
 [![CI](https://github.com/NasaatR/Weavy_Credits/actions/workflows/check.yml/badge.svg)](https://github.com/NasaatR/Weavy_Credits/actions/workflows/check.yml)
-![Release v2.3.0](https://img.shields.io/badge/release-v2.3.0-181818?style=flat-square&labelColor=353535)
+![Release v2.3.1](https://img.shields.io/badge/release-v2.3.1-181818?style=flat-square&labelColor=353535)
 ![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-181818?style=flat-square&labelColor=353535)
 
 [English](README.md) · [Проверка и тесты](docs/TESTING.md) · [Источники тарифов](docs/PRICING-RESEARCH.md) · [Форматы данных](docs/DATA-FORMAT.md)
@@ -9,6 +9,10 @@
 Расширение Chrome MV3 для оценки расхода кредитов по сохранённым генерациям Weavy (`app.weavy.ai`). Фактические списания и расчётные оценки по каталогу хранятся раздельно. На главном экране показывается единая средняя оценка, а неизвестные стоимости не подменяются нулём.
 
 ---
+
+## Что нового в 2.3.1
+
+Исправлена обрезка всплывающего окна расширения (MV3 `AutoResize`) при старте Chromium с бутстрап-окна `25×25` или `100×100`: в `popup.html` добавлены синхронные frame-0 размеры (`--popup-w: 374px`), из `popup.css` убраны `min(374px,100%)` и `100dvh`, в `popup.js` добавлен отложенный `syncPopupBounds()` (160 мс для `chrome-extension:`), а также регрессионный Playwright-тест на встроенном Chromium (`scripts/test-popup-autoresize.py` и `tests/popup-autoresize.test.js`).
 
 ## Что нового в 2.3.0
 
@@ -36,11 +40,11 @@
 
 ## Скачать и установить
 
-**[Готовый архив 2.3.0](downloads/WEAVY-CREDITS-2.3.0.zip)** для Chrome **116+** (`SHA256SUMS` — в `downloads/`, Node.js для установки не нужен; это распаковываемый пакет, не подписанный в Chrome Web Store).
+**[Готовый архив 2.3.1](downloads/WEAVY-CREDITS-2.3.1.zip)** для Chrome **116+** (`SHA256SUMS` — в `downloads/`, Node.js для установки не нужен; это распаковываемый пакет, не подписанный в Chrome Web Store).
 
 1. Полностью распакуйте архив.
 2. Откройте `chrome://extensions`, включите **Режим разработчика** и нажмите **Загрузить распакованное расширение**.
-3. Выберите папку **`WEAVY-CREDITS-2.3.0/extension/`**.
+3. Выберите папку **`WEAVY-CREDITS-2.3.1/extension/`**.
 4. Перезагрузите открытый проект `https://app.weavy.ai/` и откройте его историю запусков — новая платная генерация не нужна.
 
 **Обновление:** сохраните резервную копию в *Настройках*, замените все файлы в **прежней папке `extension`** (удаление расширения стирает локальную историю), нажмите обновление в `chrome://extensions` и перезагрузите вкладки Weavy.
@@ -108,6 +112,6 @@ npm run preview      # синтетический предпросмотр на 
 npm run package      # детерминированный ZIP в downloads/
 ```
 
-В [отчёте о проверке версии 2.3.0](docs/TESTING.md) приведены команды, результаты и ограничения проверки.
+В [отчёте о проверке версии 2.3.1](docs/TESTING.md) приведены команды, результаты и ограничения проверки.
 
 Сопровождение: [NasaatR](https://github.com/NasaatR). Made by Nasaat. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
