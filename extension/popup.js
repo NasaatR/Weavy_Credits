@@ -198,7 +198,7 @@ $('quick-settings').onclick=()=>openQuickSettings({trigger:$('quick-settings'),g
 document.addEventListener('keydown',e=>{
   if(document.querySelector('dialog[open]') || e.getModifierState?.('AltGraph') || e.target?.isContentEditable || reportKey(e)) return;
   if(e.repeat||e.isComposing||e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||
-    e.target.closest('input,textarea,select,[contenteditable=true]'))return;
+    e.target?.closest?.('input,textarea,select,[contenteditable=true]'))return;
   const action={KeyC:'copy',KeyR:'report',KeyS:'settings',KeyD:'dock',KeyT:'theme',KeyP:'quick-settings'}[e.code];
   if(action){e.preventDefault();$(action).click();}
 });

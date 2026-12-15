@@ -345,6 +345,9 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     popup.keyboard.press('Escape')
     panel.locator('[data-view=catalog]').click()
     card=panel.locator('.estimator-card')
+    if card.evaluate("d=>d.open"): card.locator('summary').first.click()
+    panel.evaluate("document.activeElement?.blur?.(); document.dispatchEvent(new KeyboardEvent('keydown',{code:'Slash',key:'.',bubbles:true,cancelable:true}))")
+    assert panel.evaluate("document.activeElement?.getAttribute?.('name')")=='catalogBrowse'
     if not card.evaluate("d=>d.open"): card.locator('summary').first.click()
     card.get_by_text('Раскадровка (12 кадр.)',exact=True).click()
     total=export(panel,'csv',selector='.estimator-plan-list ')
@@ -352,6 +355,12 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     assert export(panel,'json',selector='.estimator-plan-list ')['kind']=='plan'
     check(panel,'plan-export',full=True)
     panel.locator('[data-view=settings]').click()
+    panel.locator('#dock-appearance .color-swatch').first.click()
+    panel.locator('.color-popover .mini-pill').nth(1).focus()
+    panel.keyboard.press('1')
+    assert panel.evaluate("document.querySelector('button[data-view][aria-current=page]')?.dataset?.view")=='settings'
+    assert panel.evaluate("Boolean(document.querySelector('.color-popover:not([hidden])'))")
+    panel.keyboard.press('Escape')
     panel.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyI',key:'ш',bubbles:true}))")
     panel.locator('.snapshot-textarea').wait_for()
     panel.keyboard.press('Escape')

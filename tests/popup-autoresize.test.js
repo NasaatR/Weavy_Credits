@@ -182,6 +182,11 @@ test('popup.js delays syncPopupBounds on chrome-extension: and avoids clamping b
     fireWin('resize');
     assert.equal(document.documentElement.style.getPropertyValue('--popup-h'), '');
 
+    // Dispatching keydown directly on document (non-Element target without .closest) must not throw.
+    const docKey = new window.Event('keydown', {bubbles: true, cancelable: true});
+    docKey.key = 'Enter'; docKey.code = 'Enter';
+    assert.doesNotThrow(() => document.dispatchEvent(docKey));
+
     // pagehide cleans up resize listener.
     fireWin('pagehide');
     assert.equal(listeners.get('resize')?.size || 0, 0);

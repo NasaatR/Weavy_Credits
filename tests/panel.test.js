@@ -366,3 +366,55 @@ test('Wave 4: time-window & status quick-filter chips, pace strip, daily breakdo
  assert.ok(rowsText.includes('Today Node'));
  assert.ok(!rowsText.includes('Old Node'));
 });
+
+test('Catalog Slash shortcut focuses visible catalogBrowse when estimator is closed and skips shortcuts while color popover is open',async()=>{
+ await click('Тарифы моделей');
+ const est=document.querySelector('.estimator-card');
+ assert.ok(est);
+ est.removeAttribute('open');
+ const browse=document.querySelector('[name=catalogBrowse]');
+ const estSearch=document.querySelector('[name=estimatorSearch]');
+ let focusedName=null;
+ browse.focus=()=>{focusedName='catalogBrowse';};browse.select=()=>{};
+ estSearch.focus=()=>{focusedName='estimatorSearch';};estSearch.select=()=>{};
+ const slashClosed=new window.Event('keydown',{bubbles:true,cancelable:true});
+ slashClosed.key='.';slashClosed.code='Slash';
+ document.dispatchEvent(slashClosed);
+ assert.equal(focusedName,'catalogBrowse');
+
+ // When estimator <details> is open ([open] attribute), Slash focuses the first visible search input.
+ est.setAttribute('open','');
+ focusedName=null;
+ const slashOpen=new window.Event('keydown',{bubbles:true,cancelable:true});
+ slashOpen.key='/';slashOpen.code='Slash';
+ document.dispatchEvent(slashOpen);
+ assert.equal(focusedName,'estimatorSearch');
+ est.removeAttribute('open');
+
+ // In Settings, opening .color-popover must block single-key shortcuts (1-4, I, P) while allowing Ctrl+K.
+ await click('Настройки');
+ const swatch=document.querySelector('#dock-appearance .color-swatch');
+ assert.ok(swatch);
+ swatch.click();await tick();
+ const pop=document.querySelector('.color-popover:not([hidden])');
+ assert.ok(pop);
+ const pill=pop.querySelector('.mini-pill');
+ const d1=new window.Event('keydown',{bubbles:true,cancelable:true});
+ d1.key='1';d1.code='Digit1';
+ pill.dispatchEvent(d1);await tick();
+ assert.equal(document.querySelector('button[data-view][aria-current=page]')?.dataset?.view,'settings');
+ assert.ok(document.querySelector('.color-popover:not([hidden])'));
+
+ const keyI=new window.Event('keydown',{bubbles:true,cancelable:true});
+ keyI.key='i';keyI.code='KeyI';
+ pill.dispatchEvent(keyI);await tick();
+ assert.equal(document.querySelector('dialog[open]'),null);
+
+ const ctrlK=new window.Event('keydown',{bubbles:true,cancelable:true});
+ ctrlK.key='л';ctrlK.code='KeyK';ctrlK.ctrlKey=true;
+ document.dispatchEvent(ctrlK);await tick();
+ const cmdDlg=document.querySelector('dialog.cmd-dialog');
+ assert.ok(cmdDlg&&cmdDlg.open);
+ assert.equal(document.querySelector('.color-popover:not([hidden])'),null);
+ cmdDlg.close();await tick();
+});

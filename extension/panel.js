@@ -2504,7 +2504,7 @@ document.addEventListener?.('keydown', e => {
     openCommandPalette({ commands: buildPaletteCommands(), triggerEl: document.activeElement });
     return;
   }
-  if (document.querySelector('dialog[open]')) return;
+  if (document.querySelector('dialog[open], .color-popover:not([hidden])')) return;
   if ((view==='report' || view==='catalog' && document.querySelector('.estimator-card[open]')) && reportKey(e)) return;
   const target = e.target;
   const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
@@ -2516,7 +2516,7 @@ document.addEventListener?.('keydown', e => {
     return;
   }
   if (((e.code === 'Slash' && !e.shiftKey) || !e.code && e.key === '/') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    const search = document.querySelector('[name=filter], [name=catalogBrowse], [name=estimatorSearch], [name=priceSearch]');
+    const search = [...document.querySelectorAll('[name=filter], [name=catalogBrowse], [name=estimatorSearch], [name=priceSearch]')].find(el => !el.closest('details:not([open]), [hidden]') && !el.disabled);
     if (search) { e.preventDefault(); search.focus?.(); search.select?.(); }
     return;
   }
