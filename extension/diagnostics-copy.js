@@ -1,3 +1,5 @@
+import {showCopied} from './controls.js';
+
 let nextDialog=0;
 
 // Copy the worker's existing sanitized export, never the raw state or page data.
@@ -10,7 +12,7 @@ export function diagnosticsCopy({getDiagnostics,download}){
   if(typeof globalThis.navigator?.clipboard?.writeText!=='function')return Promise.reject(Error('Clipboard unavailable'));
   return navigator.clipboard.writeText(text);
  };
- const success=()=>{status.dataset.state='ok';status.textContent='Диагностика скопирована. Вставьте её в сообщение — Ctrl+V.';};
+ const success=()=>{showCopied(button);status.dataset.state='ok';status.textContent='Диагностика скопирована. Вставьте её в сообщение — Ctrl+V.';};
  const fallback=text=>{
   const titleId='diagnostics-copy-title-'+(++nextDialog),dialog=make('dialog',{class:'diagnostics-dialog','aria-labelledby':titleId});
   const area=make('textarea',{class:'diagnostics-text',readonly:'',spellcheck:'false','aria-label':'Диагностика JSON'});area.value=text;
@@ -19,7 +21,7 @@ export function diagnosticsCopy({getDiagnostics,download}){
   const select=()=>{area.focus?.();area.select?.();};
   retry.onclick=async()=>{
    if(retry.disabled)return;retry.disabled=true;
-   try{await write(text);success();dialog.close();}
+   try{await write(text);if(dialog.isConnected){success();dialog.close();}}
    catch{hint.textContent='Копирование заблокировано. Нажмите Ctrl+C в выделенном тексте или скачайте JSON.';select();}
    finally{retry.disabled=false;}
   };
@@ -30,11 +32,13 @@ export function diagnosticsCopy({getDiagnostics,download}){
  };
  button.onclick=async()=>{
   if(busy)return;busy=true;button.disabled=true;button.setAttribute('aria-busy','true');status.dataset.state='busy';status.textContent='Подготовка диагностики…';
+  button.querySelector('.copy-check')?.remove();
   try{
    const data=await getDiagnostics();if(!data||typeof data!=='object'||!data.version)throw Error('No diagnostic export');
+   if(!button.isConnected)return;
    const text=JSON.stringify(data,null,2);
    try{await write(text);success();}
-   catch{status.dataset.state='error';status.textContent='Автокопирование недоступно. Диагностика открыта для ручного копирования.';fallback(text);}
+   catch{if(!button.isConnected)return;status.dataset.state='error';status.textContent='Автокопирование недоступно. Диагностика открыта для ручного копирования.';fallback(text);}
   }catch{status.dataset.state='error';status.textContent='Не удалось получить диагностику. Попробуйте ещё раз.';}
   finally{busy=false;button.disabled=false;button.removeAttribute('aria-busy');}
  };

@@ -1,0 +1,94 @@
+/* Keep the accessible label and the button's intrinsic width during copy. */
+button:has(> .copy-check) {
+  position: relative;
+  color: transparent !important;
+  background: var(--surface) !important;
+  border-color: var(--border-interactive, var(--border)) !important;
+  outline-color: var(--text);
+  transition: none;
+}
+.copy-check {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: block;
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--cap-ok);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#copy-status,
+[data-copy-feedback=busy], [data-copy-feedback=ok],
+.diagnostics-copy-status:is([data-state=busy],[data-state=ok]) {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0 !important;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+@keyframes copy-check { from { stroke-dashoffset: 1; } }
+.snapshot-dialog .snapshot-validation:is([role=alert],:has(.warn)) strong { color: var(--text); }
+.snapshot-dialog .snapshot-validation[role=alert] .warn { color: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  .copy-check path { stroke-dasharray: 1; animation: copy-check .18s ease-out; }
+  :is(#settings,.icon,.dialog-close,.reset-icon-btn,.preset-del-btn,.color-swatch,.swatch-chip):hover:not(:disabled) {
+    transform: scale(1.08);
+    box-shadow: none;
+  }
+  :is(#settings,.icon,.dialog-close,.reset-icon-btn,.preset-del-btn,.color-swatch,.swatch-chip):active:not(:disabled) {
+    transform: scale(.94);
+  }
+  input[type=range] { transition: filter .14s ease; }
+  input[type=range]:hover:not(:disabled) { filter: contrast(1.2); }
+  input[type=range]:active:not(:disabled) { filter: contrast(.8); }
+}
+
+/* Preserve the native keyboard, focus, type-ahead and dismissal behavior. */
+@supports (appearance: base-select) {
+  select, select::picker(select) { appearance: base-select; }
+  select {
+    align-items: center;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  select::picker-icon { color: var(--muted); flex: none; }
+  select::picker(select) {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border-interactive, var(--border));
+    border-radius: 10px;
+    padding: 4px;
+    box-shadow: 0 8px 26px #0004;
+    max-height: min(360px, 70vh);
+    max-width: calc(100vw - 16px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  select option {
+    min-height: 32px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    transition: background-color .12s, color .12s;
+  }
+  select option:checked { font-weight: 600; background: var(--surface2,var(--bg)); }
+  select option:is(:hover,:focus-visible):not(:disabled) { background: var(--text); color: var(--bg); }
+  select option:disabled { color: var(--muted); }
+}
+@media (forced-colors: active) {
+  .copy-check { stroke: ButtonText; }
+  button:has(> .copy-check) { forced-color-adjust: none; background: ButtonFace !important; }
+}

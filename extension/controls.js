@@ -1,5 +1,6 @@
 import {tr} from './settings-language.js';
 import {APPEARANCE} from './appearance.js';
+import {ignoredKey, plainKey} from './keyboard.js';
 
 let nextControlId = 0;
 let activeColorClose = null;
@@ -25,7 +26,7 @@ export function floatingPosition(anchor, viewport, width = 264, height = 270) {
   const w = Math.min(width, Math.max(180, viewport.width - margin * 2));
   const below = Math.max(0, viewport.height - anchor.bottom - gap - margin);
   const above = Math.max(0, anchor.top - gap - margin);
-  const up = below < Math.min(height, 200) && above > below;
+  const up = below < height && above > below;
   const availHeight = up ? above : below;
   const left = Math.min(Math.max(margin, anchor.left), Math.max(margin, viewport.width - w - margin));
   const maxHeightLimit = Math.max(120, Math.min(420, viewport.height - margin * 2));
@@ -37,12 +38,28 @@ export function floatingPosition(anchor, viewport, width = 264, height = 270) {
   return { left, top, width: w, maxHeight, placement: up ? 'above' : 'below' };
 }
 
+export function showCopied(button) {
+  if (!button?.isConnected) return;
+  button.querySelector('.copy-check')?.remove();
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'copy-check');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', 'M4 12.5 9.5 18 20 6');
+  path.setAttribute('pathLength', '1');
+  svg.append(path);
+  button.append(svg);
+  setTimeout(() => svg.remove(), 1500).unref?.();
+}
+
 export function copyTextWithFallback({
   getText,
   filename = 'export.json',
   download,
   triggerBtn,
   statusEl,
+  onSuccess,
   dialogTitle = tr('Копирование JSON', 'Copy JSON'),
   okMessage = tr('Скопировано в буфер обмена (Ctrl+V).', 'Copied to clipboard (Ctrl+V).'),
   pendingMessage = tr('Подготовка…', 'Preparing…')
@@ -55,7 +72,12 @@ export function copyTextWithFallback({
     return navigator.clipboard.writeText(text);
   };
   const setStatus = (state, msg) => {
+    if (state === 'ok') {
+      showCopied(triggerBtn);
+      onSuccess?.();
+    }
     if (!statusEl) return;
+    statusEl.dataset.copyFeedback = state;
     statusEl.dataset.state = state;
     statusEl.textContent = msg;
   };
@@ -93,7 +115,8 @@ export function copyTextWithFallback({
     };
 
     const retry = mkBtn(tr('Копировать ещё раз', 'Retry copy'), 'primary');
-    const save = mkBtn(tr('Скачать JSON', 'Download JSON'));
+    const format = filename.endsWith('.txt') ? 'TXT' : 'JSON';
+    const save = mkBtn(tr('Скачать ', 'Download ') + format);
     const close = mkBtn(tr('Закрыть', 'Close'));
     const select = () => { area.focus?.(); area.select?.(); };
 
@@ -102,10 +125,12 @@ export function copyTextWithFallback({
       retry.disabled = true;
       try {
         await write(text);
+        if (!dialog.isConnected) return;
         setStatus('ok', okMessage);
         dialog.close();
       } catch {
-        hint.textContent = tr('Копирование заблокировано. Нажмите Ctrl+C в выделенном тексте или скачайте JSON.', 'Copy blocked. Press Ctrl+C on the selected text or download JSON.');
+        if (!dialog.isConnected) return;
+        hint.textContent = tr('Копирование заблокировано. Нажмите Ctrl+C в выделенном тексте.', 'Copy blocked. Press Ctrl+C on the selected text.');
         select();
       } finally {
         retry.disabled = false;
@@ -130,20 +155,25 @@ export function copyTextWithFallback({
   };
 
   return async () => {
-    if (busy) return;
+    if (busy || triggerBtn?.disabled) return;
     busy = true;
+    const detached = triggerBtn?.isConnected ? () => !triggerBtn.isConnected : () => false;
     if (triggerBtn) {
+      triggerBtn.querySelector('.copy-check')?.remove();
       triggerBtn.disabled = true;
       triggerBtn.setAttribute('aria-busy', 'true');
     }
     setStatus('busy', pendingMessage);
     try {
       const text = await getText();
+      if (detached()) return;
       if (!text || typeof text !== 'string') throw Error(tr('Пустые данные', 'No data'));
       try {
         await write(text);
+        if (detached()) return;
         setStatus('ok', okMessage);
       } catch {
+        if (detached()) return;
         setStatus('error', tr('Автокопирование недоступно. Данные открыты для ручного копирования.', 'Automatic copy unavailable. Copy the selected text manually.'));
         showFallback(text);
       }
@@ -340,10 +370,10 @@ export function sliderWithInput({
   rangeInput.setAttribute('aria-keyshortcuts','Delete');
   rangeInput.title += tr(' · Delete с клавиатуры', ' · Delete key');
   rangeInput.addEventListener('keydown', e => {
-    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-    if ((e.code||e.key)==='Delete') {
+    if (!plainKey(e)) return;
+    if (e.code==='Delete') {
       e.preventDefault();
-      if(!e.repeat)performReset();
+      performReset();
       return;
     }
     resetFence = false;
@@ -415,6 +445,7 @@ export function sliderWithInput({
     const raw = parseDraft();
     if (raw === null) {
       numInput.setAttribute('aria-invalid','true');
+      resetBtn.disabled = false;
       return;
     }
     numInput.removeAttribute('aria-invalid');
@@ -436,8 +467,8 @@ export function sliderWithInput({
   numInput.addEventListener('change', commitNumeric);
   numInput.addEventListener('blur', commitNumeric);
   numInput.addEventListener('keydown', e => {
-    if(e.isComposing)return;
-    const key=e.code||e.key;
+    if(!plainKey(e))return;
+    const key=e.code;
     if (key==='Enter'||key==='NumpadEnter') {
       e.preventDefault();
       commitNumeric();
@@ -462,6 +493,7 @@ export function sliderWithInput({
     resetButton: resetBtn,
     getValue: () => currentRaw,
     setValue: (v, opts) => {
+      if (opts?.skipTextIfFocused === false) hasPendingInput = false;
       syncVisuals(hasValidNum(v) ? Number(v) : getDefault(), opts);
       if (!hasPendingInput) lastCommittedRaw = currentRaw;
     },
@@ -621,6 +653,7 @@ export function colorControl({
   getDefault = () => defaultValue,
   preferNeutral = false,
   contrastAgainst = null,
+  onClose,
   onPreview,
   onCommit,
   onReset
@@ -735,15 +768,16 @@ export function colorControl({
     swatchChips.push(chip);
   }
   swatchGrid.addEventListener('keydown', e => {
+    if (!plainKey(e)) return;
     const idx = swatchChips.indexOf(document.activeElement);
     if (idx < 0) return;
     let next = -1;
-    if (e.key === 'ArrowRight') next = (idx + 1) % swatchChips.length;
-    else if (e.key === 'ArrowLeft') next = (idx - 1 + swatchChips.length) % swatchChips.length;
-    else if (e.key === 'ArrowDown') next = Math.min(swatchChips.length - 1, idx + 5);
-    else if (e.key === 'ArrowUp') next = Math.max(0, idx - 5);
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = swatchChips.length - 1;
+    if (e.code === 'ArrowRight') next = (idx + 1) % swatchChips.length;
+    else if (e.code === 'ArrowLeft') next = (idx - 1 + swatchChips.length) % swatchChips.length;
+    else if (e.code === 'ArrowDown') next = Math.min(swatchChips.length - 1, idx + 5);
+    else if (e.code === 'ArrowUp') next = Math.max(0, idx - 5);
+    else if (e.code === 'Home') next = 0;
+    else if (e.code === 'End') next = swatchChips.length - 1;
     if (next >= 0) {
       e.preventDefault();
       swatchChips[next].focus?.();
@@ -774,9 +808,9 @@ export function colorControl({
     };
     s.setAttribute('aria-keyshortcuts','Delete');
     s.addEventListener('keydown', e => {
-      if ((e.code||e.key)!=='Delete' || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+      if (e.code!=='Delete' || !plainKey(e)) return;
       e.preventDefault();
-      if(!e.repeat)applyHex(getDefault(),true);
+      applyHex(getDefault(),true);
     });
     s.addEventListener('input', () => {
       const hsl = APPEARANCE.hexToHsl(currentHex);
@@ -896,23 +930,17 @@ export function colorControl({
     closePopover(false);
   };
   const onDocKeyDown = e => {
-    if (!open) return;
+    if (!open || ignoredKey(e) || e.altKey || e.metaKey || e.ctrlKey) return;
     if (!swatchBtn.isConnected) { closePopover(false); return; }
-    if (e.key === 'Escape') {
-      if (e.defaultPrevented) return;
-      if (e.target === textInput && (textInput.value !== APPEARANCE.formatColor(currentHex, format) || textInput.hasAttribute('aria-invalid'))) {
-        e.preventDefault();
-        e.stopPropagation();
-        syncUi({ skipTextIfFocused: false });
-        textInput.select?.();
-        return;
-      }
+    if (e.code === 'Escape' && !e.shiftKey) {
+      // Let the input revert its draft before the outer layer can close.
+      if (e.target === textInput && (hasPendingColorText || textInput.hasAttribute('aria-invalid'))) return;
       e.preventDefault();
       e.stopPropagation();
       closePopover(true);
       return;
     }
-    if (e.key === 'Tab') {
+    if (e.code === 'Tab') {
       const focusable = [...popover.querySelectorAll('button:not(:disabled), input:not([tabindex="-1"]):not(:disabled)')];
       if (!focusable.length) return;
       const first = focusable[0], last = focusable[focusable.length - 1];
@@ -957,6 +985,7 @@ export function colorControl({
     stopListeners();
     if (activeColorClose === closeThis) activeColorClose = null;
     if (restoreFocus) swatchBtn.focus?.({ preventScroll: true });
+    onClose?.();
   }
   const closeThis = () => closePopover(false);
 
@@ -989,7 +1018,8 @@ export function colorControl({
     hasPendingColorText = true;
     const parsed = APPEARANCE.neutral(textInput.value);
     if (!parsed) {
-      if (textInput.value.trim()) textInput.setAttribute('aria-invalid', 'true');
+      textInput.setAttribute('aria-invalid', 'true');
+      resetBtn.disabled = false;
       return;
     }
     textInput.removeAttribute('aria-invalid');
@@ -1016,10 +1046,11 @@ export function colorControl({
   textInput.addEventListener('change', commitText);
   textInput.addEventListener('blur', commitText);
   textInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
+    if (!plainKey(e)) return;
+    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
       e.preventDefault();
       commitText();
-    } else if (e.key === 'Escape') {
+    } else if (e.code === 'Escape') {
       const expected = APPEARANCE.formatColor(currentHex, format);
       if (hasPendingColorText || textInput.value !== expected || textInput.hasAttribute('aria-invalid')) {
         e.preventDefault();
@@ -1053,6 +1084,7 @@ export function colorControl({
     resetButton: resetBtn,
     getValue: () => currentHex,
     setValue: (v, opts) => {
+      if (opts?.skipTextIfFocused === false) hasPendingColorText = false;
       currentHex = APPEARANCE.neutral(v) || getDefault();
       if (!hasPendingColorText) lastCommittedHex = currentHex.toLowerCase();
       syncUi(opts);

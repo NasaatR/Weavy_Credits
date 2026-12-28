@@ -5,6 +5,8 @@ import {APPEARANCE} from './appearance.js';
 import {scopeBar,pitchBar,sessionNote,reportKey} from './report-actions.js';
 import {downloadPitch} from './pitch.js';
 import {openQuickSettings} from './quick-settings.js';
+import {blocksShortcut} from './keyboard.js';
+import {showCopied} from './controls.js';
 import {VERSION} from './version.js';
 import {safeUrl} from './core.js';
 import {formatCredits as fmt,spendLabel,paceView,paceHint} from './pace-view.js';
@@ -14,6 +16,14 @@ const names = {dark:'Тёмная', light:'Светлая', system:'Систем
 const POPUP_W = 374, POPUP_H = 600;
 let tab, chosen, data, seq=0, timer, scope='history', switching=false;
 let boundsTimer=null, settleTimer=null, closed=false;
+let copying=false, copyRevision=0;
+function clearCopy() {
+  copyRevision++;
+  $('copy').querySelector('.copy-check')?.remove();
+  $('copy-status').textContent='';
+  $('fallback').hidden=true;
+  $('fallback').value='';
+}
 function syncPopupBounds() {
   const rootStyle=document.documentElement?.style;
   if(!rootStyle)return;
@@ -48,11 +58,9 @@ mainEl?.addEventListener('toggle',schedulePopupBounds,true);
 function selectScope(next) {
   if(scope===next) return;
   scope=next;
+  document.querySelector('[data-report-action="'+scope+'"]')?.focus({preventScroll:true});
   $('status').textContent='';
-  $('fallback').hidden=true;
-  refresh(true).then(()=>{
-    document.querySelector('[data-report-action="'+scope+'"]')?.focus({preventScroll:true});
-  }).catch(showError);
+  refresh(true).catch(showError);
 }
 async function exportPitch(format) {
   const snapshot=data;
@@ -95,7 +103,7 @@ function draw() {
   $('files').disabled=!files.length;
   for(const id of ['theme','dock','report','settings'])$(id).disabled=false;
   $('dock').setAttribute('aria-pressed',String(settings.dock));
-  $('copy').disabled=!fk||!sum.total;
+  $('copy').disabled=copying||!fk||!sum.total;
   $('empty').hidden=!!fk && !!sum.total;
   $('metrics').hidden=!$('empty').hidden;
   $('empty').textContent=!files.length||fk?'Откройте сохранённую историю проекта в Weavy. Для расчёта не нужно запускать генерацию.':'Выберите файл из сохранённой истории или откройте проект в Weavy.';
@@ -108,7 +116,7 @@ function draw() {
   $('amount').replaceChildren((sum.estimateCount?'≈ ':'')+fmt(total),unit);
   $('currency').replaceChildren(...['usd','rub'].filter(k=>money[k]!=null).map(k=>{
     const span=document.createElement('span');
-    span.textContent=fmt(money[k])+' '+k.toUpperCase();
+    span.textContent=fmt(money[k])+(k==='rub'?' ₽':' USD');
     return span;
   }));
   $('coverage').textContent='Факт '+sum.actualCount+' · оценка '+sum.estimateCount+' · без цены '+sum.unknown+' · история частичная';
@@ -137,6 +145,7 @@ function draw() {
 async function refresh(switchFile=false){
   const request=++seq;
   if(switchFile) {
+    clearCopy();
     switching=true;
     $('metrics').setAttribute('aria-busy','true');
     for(const id of ['copy','report']) $(id).disabled=true;
@@ -144,6 +153,7 @@ async function refresh(switchFile=false){
   try {
     const result=await rpc({type:'quick',url:safeUrl(tab?.url),tabId:tab?.id,fileKey:chosen,scope});
     if(request!==seq)return;
+    if(data && data.fk!==result.fk){clearCopy();$('status').textContent='';}
     data=result;
     draw();
   } catch(e) {
@@ -165,13 +175,16 @@ function full(view){
   return chrome.tabs.create({url:chrome.runtime.getURL('panel.html?'+search)});
 }
 $('report').onclick=async()=>{
+  if(!tab?.id||!data?.active||data.fk!==data.active||!data.settings.autoFollow){
+    return full('report').catch(showError);
+  }
   try{
-    if(!tab?.id||!data?.active||data.fk!==data.active||!data.settings.autoFollow)return await full('report');
     // Keep sidePanel.open in the synchronous click stack.
-    const opened=chrome.sidePanel.open({tabId:tab.id});
     const view={type:'view',view:'report',tabId:tab.id,scope:data.scope};
-    await chrome.storage.session.set({['view:'+tab.id]:'report',['scope:'+tab.id]:data.scope});
-    await opened;
+    await Promise.all([
+      chrome.sidePanel.open({tabId:tab.id}),
+      chrome.storage.session.set({['view:'+tab.id]:'report',['scope:'+tab.id]:data.scope})
+    ]);
     await chrome.runtime.sendMessage(view).catch(()=>{});
   }catch{await full('report').catch(showError);}
 };
@@ -183,24 +196,42 @@ $('theme').onclick=()=>{
 $('dock').onclick=()=>settings({dock:!data.settings.dock}).catch(showError);
 $('files').onchange=()=>{
   chosen=$('files').value||undefined;
-  $('status').textContent='';$('fallback').hidden=true;
+  $('status').textContent='';
   refresh(true).catch(showError);
 };
 $('copy').onclick=async()=>{
+  if(copying||switching||!data?.fk||!data.sum.total)return;
   const {pace,sum}=data;
   const text=scope!=='history'?[sessionNote(scope,data.session),spendLabel(pace.all),'Без цены — '+sum.unknown].join('\n'):[title(),spendLabel(pace.all),'Сегодня — '+spendLabel(pace.today),'За 7 дней — '+spendLabel(pace.week),
     pace.daily===null?'Темп неизвестен':'Темп ≈ '+fmt(pace.daily)+' кр./дн.',paceHint(pace),'Частичная история. Без цены — '+sum.unknown+'.'].join('\n');
-  try{await navigator.clipboard.writeText(text);$('status').textContent='Сводка скопирована';$('fallback').hidden=true;}
-  catch{$('fallback').hidden=false;$('fallback').value=text;$('fallback').select();$('status').textContent='Нажмите Ctrl+C для копирования';}
+  clearCopy();
+  const request=copyRevision;
+  copying=true;
+  $('copy').disabled=true;
+  $('copy').setAttribute('aria-busy','true');
+  $('status').textContent='';
+  try{
+    await navigator.clipboard.writeText(text);
+    if(closed||request!==copyRevision)return;
+    $('copy-status').textContent='Сводка скопирована';
+    showCopied($('copy'));
+  }catch{
+    if(closed||request!==copyRevision)return;
+    $('fallback').hidden=false;$('fallback').value=text;
+    $('fallback').focus();$('fallback').select();
+    $('status').textContent='Нажмите Ctrl+C для копирования';
+  }finally{
+    copying=false;
+    $('copy').removeAttribute('aria-busy');
+    $('copy').disabled=switching||!data.fk||!data.sum.total;
+  }
 };
 $('pitch').append(pitchBar(exportPitch));
 $('quick-settings').onclick=()=>openQuickSettings({trigger:$('quick-settings'),getSettings:()=>data.settings,save:settings});
 document.addEventListener('keydown',e=>{
-  if(document.querySelector('dialog[open]') || e.getModifierState?.('AltGraph') || e.target?.isContentEditable || reportKey(e)) return;
-  if(e.repeat||e.isComposing||e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||
-    e.target?.closest?.('input,textarea,select,[contenteditable=true]'))return;
+  if(closed||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||reportKey(e)||blocksShortcut(e))return;
   const action={KeyC:'copy',KeyR:'report',KeyS:'settings',KeyD:'dock',KeyT:'theme',KeyP:'quick-settings'}[e.code];
-  if(action){e.preventDefault();$(action).click();}
+  if(action&&!$(action).disabled){e.preventDefault();$(action).click();}
 });
 const changed=m=>{
   if(m.type==='changed'||m.type==='context'&&m.tabId===tab?.id){

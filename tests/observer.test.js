@@ -88,6 +88,12 @@ test('failed HTTP JSON responses cannot supply history via fetch or XHR',async()
  const r=await h.win.fetch('/fixture');assert.equal(r.status,403);
  await settle();assert.ok(!h.messages.some(m=>m.native||m.transport==='fetch'||m.transport==='xhr'));
 });
+test('a failed observation hook cannot block the original XHR send',()=>{
+ const h=rawObserver(),x=new h.XHR();h.configure();
+ x.open('GET','/fixture');
+ x.addEventListener=()=>{throw Error('Host wrapper rejected listener');};
+ assert.doesNotThrow(()=>x.send());
+});
 test('BFCache leaves hooks intact, real disposal restores them without removing a later wrapper',()=>{
  const h=rawObserver();
  h.events.pagehide({persisted:true});assert.notEqual(h.win.fetch,h.original.fetch);

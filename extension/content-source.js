@@ -8,6 +8,7 @@ import {dockIcon} from './dock-icon.js';
 import {previewPrice} from './credit-values.js';
 import {attachDockDrag} from './dock-drag.js';
 import {createCaptureGate} from './capture-gate.js';
+import {ignoredKey} from './keyboard.js';
 import APPEARANCE_CSS from './appearance.css';
 import DOCK_CSS from './dock.css';
 
@@ -89,7 +90,7 @@ import DOCK_CSS from './dock.css';
   handle.setAttribute('aria-label',handle.title);
   handle.addEventListener('keydown',e=>{
    const vector={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.code];
-   if(!vector||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||dragging.active)return;
+   if(!vector||ignoredKey(e)||e.altKey||e.ctrlKey||e.metaKey||dragging.active)return;
    e.preventDefault();e.stopPropagation();
    const r=dock.getBoundingClientRect(),step=e.shiftKey?1:12;
    savePosition(place(r.left+vector[0]*step,r.top+vector[1]*step,r));
@@ -134,7 +135,7 @@ import DOCK_CSS from './dock.css';
   const label=sum.estimateCount?'Оценка ≈':'Факт';
   setText(view.credits,total===null?'Кредиты —':label+' '+fmt(total)+' кр.'+(sum.unknown?' + ?':''));
   view.credits.hidden=!s.showCredits;
-  for(const [node,shown,n,suffix]of [[view.usd,s.showUsd,money.usd,'USD'],[view.rub,s.showRub,money.rub,'RUB']]){
+  for(const [node,shown,n,suffix]of [[view.usd,s.showUsd,money.usd,'USD'],[view.rub,s.showRub,money.rub,'₽']]){
    node.hidden=!shown;setText(node,fmt(n)+' '+suffix);
   }
   view.prices.hidden=!s.showUsd&&!s.showRub;
@@ -285,6 +286,7 @@ import DOCK_CSS from './dock.css';
  }
  function pause(){
   suspended=true;routeSequence++;
+  dragging?.discard();
   clearFind?.();clearTimeout(timer);clearTimeout(pendingTimer);clearTimeout(noticeTimer);
   root?.querySelector('.notice')?.remove();
   stopPolling();observer?.disconnect();observer=null;clearBadges();

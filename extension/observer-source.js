@@ -91,6 +91,7 @@ if(!window.__WEAVY_CREDITS_OBSERVER_1__){
     if(size>MAX||disposed){cancel(reader);return;}
     chunks.push(part.value);
    }
+   if(disposed)return;
    const bytes=new Uint8Array(size);
    let offset=0;
    for(const c of chunks){bytes.set(c,offset);offset+=c.byteLength;}
@@ -129,8 +130,10 @@ if(!window.__WEAVY_CREDITS_OBSERVER_1__){
  function observeSend(...args){
   // Identical callback identity means a reused XHR has one listener, including
   // abort, timeout, network failure and synchronous send errors.
-  const meta=urls.get(this);
-  if(meta){meta.pageUrl=safeUrl(location.href);this.addEventListener('load',loaded);}
+  try{
+   const meta=urls.get(this);
+   if(!disposed&&meta){meta.pageUrl=safeUrl(location.href);this.addEventListener('load',loaded);}
+  }catch{/* An unavailable observation hook must not block the site's request. */}
   return Reflect.apply(send,this,args);
  }
  proto.open=observeOpen;proto.send=observeSend;

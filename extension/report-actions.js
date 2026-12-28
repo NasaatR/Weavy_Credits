@@ -1,5 +1,6 @@
 import {SCOPES, attributionGroups} from './session.js';
 import {spendLabel} from './pace-view.js';
+import {blocksShortcut, plainKey} from './keyboard.js';
 
 const make = (tag, cls, label) => {
   const el=document.createElement(tag);
@@ -37,10 +38,10 @@ export function scopeBar(current,session,change) {
       button.title='Откройте отчёт из вкладки Weavy';
     }
     button.addEventListener('keydown',e=>{
-      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.shiftKey) return;
+      if (!plainKey(e) || blocksShortcut(e)) return;
       const list=[...group.querySelectorAll('button')].filter(b=>!b.disabled);
       const idx=list.indexOf(button);
-      const next={ArrowLeft:(idx+list.length-1)%list.length,ArrowRight:(idx+1)%list.length,Home:0,End:list.length-1}[e.code||e.key];
+      const next={ArrowLeft:(idx+list.length-1)%list.length,ArrowRight:(idx+1)%list.length,Home:0,End:list.length-1}[e.code];
       if (!Number.isInteger(next)) return;
       e.preventDefault();
       list[next].focus();
@@ -89,13 +90,10 @@ export function pitchBar(callback) {
 }
 
 export function reportKey(e) {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat || e.isComposing ||
-      e.defaultPrevented || e.getModifierState?.('AltGraph') ||
-      e.target?.isContentEditable || e.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=combobox]') ||
-      document.querySelector('dialog[open]')) return false;
   const id=commands.find(([,code])=>e.code===code)?.[0];
-  const btn=id && document.querySelector('[data-report-action="'+id+'"]');
-  if (!btn || btn.disabled || btn.closest('[hidden]')) return false;
+  if (!id || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || blocksShortcut(e)) return false;
+  const btn=document.querySelector('[data-report-action="'+id+'"]');
+  if (!btn || btn.disabled || btn.closest('[hidden],details:not([open]),[aria-busy=true]')) return false;
   e.preventDefault();
   btn.click();
   return true;

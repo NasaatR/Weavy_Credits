@@ -168,6 +168,34 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     assert "347" in popup.inner_text('#amount')
     assert popup.locator(".day-column").count()==7
     check(popup,'popup-dark')
+    assert popup.inner_text('#currency').endswith(' ₽')
+    # Test the real picker, focus, and copy geometry without writing to the OS clipboard.
+    if popup.evaluate("CSS.supports('appearance','base-select')"):
+        files=popup.locator('#files')
+        assert files.evaluate("s=>getComputedStyle(s).appearance")=='base-select'
+        files.click()
+        popup.locator('select:open').wait_for()
+        assert popup.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyD',key:'в',bubbles:true,cancelable:true}))")
+        assert popup.locator('#dock').get_attribute('aria-pressed')=='true'
+        popup.keyboard.press('Escape')
+        popup.locator('select:open').wait_for(state='detached')
+    popup.evaluate("Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>window.copied=t},configurable:true})")
+    copy=popup.locator('#copy')
+    before=copy.bounding_box()
+    copy.click()
+    copy.locator('.copy-check').wait_for()
+    assert popup.evaluate("window.copied.includes('347')")
+    assert copy.bounding_box()==before
+    check(popup,'popup-copied')
+    assert copy.bounding_box()==before
+    popup.locator('#settings').hover()
+    popup.wait_for_timeout(200)
+    assert popup.locator('#settings').evaluate("""b=>{
+        const m=new DOMMatrix(getComputedStyle(b).transform);
+        return m.a>=1.06 && m.a<=1.12 && m.a===m.d && !m.b && !m.c && !m.e && !m.f;
+    }""")
+    popup.mouse.move(1,1)
+    copy.locator('.copy-check').wait_for(state='detached')
     assert popup.evaluate("document.documentElement.scrollHeight") <= 600
     assert popup.locator("svg.burn-line .burn-dot").count() == 7
     popup.locator(".day-column").last.focus()
@@ -199,6 +227,11 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
         for view in ['report','catalog','settings','data']:
             panel.locator('[data-view='+view+']').click()
             check(panel,view+'-'+str(width),full=True)
+            if view=='report':
+                assert panel.locator('.hero .pitch-bar').evaluate(
+                    "el=>new Set([...el.querySelectorAll('button')].map(b=>b.offsetTop)).size===1")
+                assert panel.locator('#rows .row-overview').first.evaluate(
+                    "el=>el.querySelector('button').offsetTop < el.querySelector('.row-meta').offsetTop + el.querySelector('.row-meta').offsetHeight")
     panel.locator('[data-view=settings]').click()
     scale=panel.locator('input[name=panelScale]')
     scale.fill('5,456789')
@@ -206,6 +239,15 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
     assert rpc(panel,{"type":"get"})['state']['settings']['panelScale']==5.456789
     panel.locator('input[name=panelScale_slider]').dblclick()
     assert rpc(panel,{"type":"get"})['state']['settings']['panelScale']==1
+    panel.evaluate("Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>window.copied=t},configurable:true})")
+    copy=panel.get_by_role('button',name='Копировать настройки',exact=True).first
+    copy.scroll_into_view_if_needed()
+    before=copy.bounding_box(),panel.evaluate('document.body.scrollHeight')
+    copy.click()
+    copy.locator('.copy-check').wait_for()
+    assert (copy.bounding_box(),panel.evaluate('document.body.scrollHeight'))==before
+    assert json.loads(panel.evaluate('window.copied'))['general']['panelScale']==1
+    assert panel.evaluate("document.getAnimations().length")==0
     # Force the denied-clipboard path without touching the actual system clipboard.
     panel.evaluate("Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:true})")
     panel.get_by_role('button',name='Копировать настройки',exact=True).first.click()

@@ -141,7 +141,7 @@ test('colorControl opens themed popover, converts formats, resets, and closes on
 
   // Escape closes popover
   const esc = new window.Event('keydown', {bubbles: true});
-  esc.key = 'Escape';
+  esc.key = esc.code = 'Escape';
   esc.preventDefault = () => {};
   esc.stopPropagation = () => {};
   document.dispatchEvent(esc);
@@ -283,7 +283,7 @@ test('extreme numeric inputs, negative angles, decimals, null fallback, and Esca
   dir.input.dispatchEvent(new window.Event('input', {bubbles: true}));
   assert.equal(dir.input.getAttribute('aria-invalid'), 'true');
   const esc = new window.Event('keydown', {bubbles: true});
-  esc.key = 'Escape';
+  esc.key = esc.code = 'Escape';
   esc.preventDefault = () => {};
   esc.stopPropagation = () => {};
   dir.input.dispatchEvent(esc);
@@ -295,7 +295,7 @@ test('extreme numeric inputs, negative angles, decimals, null fallback, and Esca
   dir.range.dispatchEvent(new window.Event('dblclick', {bubbles: true}));
   assert.equal(dir.getValue(), 90);
   assert.equal(dir.range.step, '1');
-  dir.range.dispatchEvent(new window.Event('keydown', {bubbles: true}));
+  dir.range.dispatchEvent(Object.assign(new window.Event('keydown', {bubbles: true}), {code:'ArrowRight'}));
   dir.range.value = '120';
   dir.range.dispatchEvent(new window.Event('change', {bubbles: true}));
   assert.equal(dir.getValue(), 120);
@@ -356,7 +356,7 @@ test('colorControl supports OKLCH, R=G=B contrast cues, Escape partial revert, a
   c.input.dispatchEvent(new window.Event('input', {bubbles: true}));
   assert.equal(c.input.getAttribute('aria-invalid'), 'true');
   const escInput = new window.Event('keydown', {bubbles: true, cancelable: true});
-  escInput.key = 'Escape';
+  escInput.key = escInput.code = 'Escape';
   c.input.dispatchEvent(escInput);
   assert.equal(c.input.hasAttribute('aria-invalid'), false);
   assert.equal(c.getValue(), '#d4d4d4');
@@ -364,7 +364,7 @@ test('colorControl supports OKLCH, R=G=B contrast cues, Escape partial revert, a
 
   // Escape on popover closes and restores focus to swatch
   const escDoc = new window.Event('keydown', {bubbles: true, cancelable: true});
-  escDoc.key = 'Escape';
+  escDoc.key = escDoc.code = 'Escape';
   document.dispatchEvent(escDoc);
   assert.equal(c.popover.hidden, true);
   assert.equal(swatchFocused, true);
@@ -426,6 +426,10 @@ test('partial snapshot import merges cleanly without clobbering light theme, sup
 });
 
 test('floatingPosition clamps popovers inside tight 320x600 viewport bounds without overflowing', () => {
+  const swatch = floatingPosition({left:29, top:363, bottom:397}, {width:460,height:640},272,260);
+  assert.equal(swatch.placement,'above');
+  assert.ok(swatch.maxHeight>=260);
+  assert.ok(swatch.top+260<=363);
   const vp = { width: 320, height: 600 };
   for (const anchorTop of [20, 240, 480, 560]) {
     const pos = floatingPosition({ left: 260, top: anchorTop, bottom: anchorTop + 34 }, vp, 272, 420);
@@ -456,7 +460,7 @@ test('Wave 3: slider & color inputs deduplicate Enter+blur commits, block focuse
   s.input.value = '15';
   s.input.dispatchEvent(new window.Event('input', { bubbles: true }));
   const enter = new window.Event('keydown', { bubbles: true, cancelable: true });
-  enter.key = 'Enter';
+  enter.key = enter.code = 'Enter';
   s.input.dispatchEvent(enter);
   s.input.dispatchEvent(new window.Event('change', { bubbles: true }));
   s.input.dispatchEvent(new window.Event('blur', { bubbles: true }));

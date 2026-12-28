@@ -11,6 +11,14 @@ window.HTMLElement.prototype.close = function () {
   this.dispatchEvent(new window.Event('close'));
 };
 
+test('rejected commands surface the original error once',async()=>{
+  const errors=[];
+  const dialog=openCommandPalette({commands:[{title:'Test',run:async()=>{throw Error('Disconnected');}}],onError:e=>errors.push(e.message)});
+  dialog.querySelector('.cmd-item').click();
+  await Promise.resolve();
+  assert.deepEqual(errors,['Disconnected']);
+});
+
 test('filterPaletteCommands matches multi-word queries across title, group, subtitle and keywords', () => {
   const cmds = [
     { id: '1', group: 'Навигация', title: 'Отчёт по расходам', shortcut: '1', keywords: 'report' },
@@ -45,7 +53,7 @@ test('openCommandPalette supports Arrow/Home/End navigation, Enter execution, an
   // ArrowDown -> selects second item; End -> selects third; Home -> back to first; ArrowUp wraps to third
   const press = key => {
     const ev = new window.Event('keydown', { bubbles: true });
-    ev.key = key;
+    ev.key = ev.code = key;
     ev.preventDefault = () => {};
     ev.stopPropagation = () => {};
     input.dispatchEvent(ev);
@@ -71,7 +79,7 @@ test('openCommandPalette supports Arrow/Home/End navigation, Enter execution, an
   i2.dispatchEvent(new window.Event('input', { bubbles: true }));
   assert.equal(d2.querySelectorAll('.cmd-item').length, 1);
   const enterEv = new window.Event('keydown', { bubbles: true });
-  enterEv.key = 'Enter';
+  enterEv.key = enterEv.code = 'Enter';
   enterEv.preventDefault = () => {};
   i2.dispatchEvent(enterEv);
   assert.deepEqual(ran, ['b']);
@@ -100,7 +108,7 @@ test('openCommandPalette restores focus cleanly if trigger element detaches duri
   });
   const inp = d.querySelector('.cmd-input');
   const enterEv = new window.Event('keydown', { bubbles: true });
-  enterEv.key = 'Enter';
+  enterEv.key = enterEv.code = 'Enter';
   enterEv.preventDefault = () => {};
   inp.dispatchEvent(enterEv);
   await Promise.resolve();
@@ -123,10 +131,21 @@ test('openCommandPalette still restores focus when a command rejects asynchronou
   });
   const inp = d.querySelector('.cmd-input');
   const enterEv = new window.Event('keydown', { bubbles: true });
-  enterEv.key = 'Enter';
+  enterEv.key = enterEv.code = 'Enter';
   enterEv.preventDefault = () => {};
   inp.dispatchEvent(enterEv);
   await new Promise(r => setTimeout(r, 10));
   assert.equal(d.open, false);
   assert.equal(restored, true);
+});
+
+test('palette ignores IME/repeats and only executes a chosen command once',async()=>{
+ let calls=0;
+ const dlg=openCommandPalette({commands:[{title:'Run',run:()=>calls++}]});
+ const input=dlg.querySelector('input');
+ const enter=props=>input.dispatchEvent(Object.assign(new window.Event('keydown',{cancelable:true}),{code:'Enter',key:'Enter'},props));
+ enter({keyCode:229});enter({repeat:true});enter({isComposing:true});
+ assert.equal(calls,0);
+ enter({key:'Unidentified'});enter({});
+ assert.equal(calls,1);
 });

@@ -1,4 +1,5 @@
 import {findModelMatch,modelIdentity,rankModels} from './model-matching.js';
+import {ignoredKey} from './keyboard.js';
 let nextId=0;
 let closeActive=null;
 export function closeActivePicker(){closeActive?.();}
@@ -36,7 +37,14 @@ export function modelPicker({entries,value='',fallbackValue='',suggestedFor='',s
  };
  const moved=e=>{if(e?.target===list||(e?.target?.nodeType&&list.contains(e.target)))return;if(typeof requestAnimationFrame==='function'){if(moveFrame!==null)return;moveFrame=requestAnimationFrame(()=>{moveFrame=null;position();});}else position();};
  function stopWatching(){if(moveFrame!==null&&typeof cancelAnimationFrame==='function'){cancelAnimationFrame(moveFrame);moveFrame=null;}if(!listening)return;globalThis.window?.removeEventListener('resize',moved);globalThis.window?.removeEventListener('scroll',moved,true);listening=false;}
- const close=()=>{try{list.hidePopover?.();}catch{}list.hidden=true;control.classList.remove('is-open');stopWatching();if(closeActive===close)closeActive=null;search.setAttribute('aria-expanded','false');search.removeAttribute('aria-activedescendant');search.value=value||fallbackValue;active=-1;onClose();};
+ const close=()=>{
+  if(list.hidden)return;
+  try{list.hidePopover?.();}catch{}
+  list.hidden=true;control.classList.remove('is-open');stopWatching();
+  if(closeActive===close)closeActive=null;
+  search.setAttribute('aria-expanded','false');search.removeAttribute('aria-activedescendant');
+  search.value=value||fallbackValue;active=-1;onClose();
+ };
  const activate=(i,scroll=true)=>{options[active]?.classList.remove('focused');active=i;const n=options[i];if(n){n.classList.add('focused');search.setAttribute('aria-activedescendant',n.id);if(scroll)n.scrollIntoView?.({block:'nearest'});}else search.removeAttribute('aria-activedescendant');};
  const choose=async entry=>{
   if(saving)return;let failed=false;saving=true;search.disabled=true;box.setAttribute('aria-busy','true');status.dataset.state='saving';status.textContent='Сохраняю модель и пересчитываю…';
@@ -72,10 +80,17 @@ export function modelPicker({entries,value='',fallbackValue='',suggestedFor='',s
  search.oninput=()=>draw(search.value);
  search.onblur=()=>{if(!saving)close();};
  search.onkeydown=e=>{
-  if(e.key==='Escape'){e.preventDefault();close();return;}
-  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(list.hidden)draw();if(matches.length)activate(active<0?(e.key==='ArrowDown'?0:matches.length-1):(active+(e.key==='ArrowDown'?1:-1)+matches.length)%matches.length);}
-  if(e.key==='Enter'){e.preventDefault();if(!list.hidden&&active>=0)choose(matches[active]);}
-  if(e.key==='Tab')close();
+  if(saving||ignoredKey(e)||e.ctrlKey||e.metaKey||e.altKey)return;
+  const {code}=e;
+  if(code==='Tab'){if(!list.hidden)close();return;}
+  if(e.shiftKey)return;
+  if(code==='Escape'&&!list.hidden){e.preventDefault();e.stopPropagation();close();return;}
+  if(code==='ArrowDown'||code==='ArrowUp'){
+   e.preventDefault();if(list.hidden)draw();
+   const down=code==='ArrowDown';
+   if(matches.length)activate(active<0?(down?0:matches.length-1):(active+(down?1:-1)+matches.length)%matches.length);
+  }
+  if((code==='Enter'||code==='NumpadEnter')&&!list.hidden&&active>=0){e.preventDefault();choose(matches[active]);}
  };
  box.focusField=()=>{restoreFocus=true;search.focus?.({preventScroll:true});};
  control.append(search,list);box.append(caption,control,status);return box;

@@ -13,6 +13,14 @@ test('one click copies the complete worker export and only then reports success'
  let written,finish;clipboard({writeText:text=>{written=text;return new Promise(r=>finish=r);}});const c=component();
  const pending=c.button.onclick();await Promise.resolve();assert.deepEqual(JSON.parse(written),data);assert.equal(c.button.disabled,true);assert.ok(!c.status.textContent.includes('скопирована'));
  finish();await pending;assert.match(c.status.textContent,/скопирована.*Ctrl\+V/);assert.equal(c.button.disabled,false);assert.equal(document.querySelector('dialog'),null);
+ assert.ok(c.button.querySelector('.copy-check[aria-hidden=true]'));
+ assert.equal(c.button.textContent,'Копировать диагностику');
+});
+test('leaving diagnostics while the export is pending never writes or opens a stale dialog',async()=>{
+ let resolve,writes=0;clipboard({writeText:async()=>{writes++;throw Error('Denied');}});
+ const c=component(()=>new Promise(r=>resolve=r));
+ const pending=c.button.onclick();c.button.remove();resolve(data);await pending;
+ assert.equal(writes,0);assert.equal(document.querySelector('dialog'),null);
 });
 test('rapid repeated clicks share one diagnostic request and one clipboard write',async()=>{
  let resolve,calls=0,writes=0;clipboard({writeText:async()=>{writes++;}});const c=component(()=>{calls++;return new Promise(r=>resolve=r);});

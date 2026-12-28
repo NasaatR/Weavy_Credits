@@ -87,9 +87,9 @@ test('malformed structured-clone page messages do not throw or enter the storage
 test('drag handle supports arrow positioning and ignores other physical keys',async()=>{
  const h=setup();await settle();
  const handle=h.shadow().querySelector('.dock-handle');
- for(const code of ['KeyD','ArrowRight']){
+ for(const props of [{code:'KeyD'},{keyCode:229},{isComposing:true},{repeat:true},{}]){
   const event=new h.window.Event('keydown',{bubbles:true,cancelable:true});
-  Object.assign(event,{code,shiftKey:true});handle.dispatchEvent(event);
+  Object.assign(event,{code:'ArrowRight',shiftKey:true},props);handle.dispatchEvent(event);
  }
  await settle();const saved=h.messages.filter(m=>m.type==='position');
  assert.equal(saved.length,1);assert.equal(saved[0].position.x,11);
@@ -103,4 +103,19 @@ test('BFCache reactivates a single timer, normal disposal removes the dock and p
  h.listeners[0]({type:'changed'});h.flushTimers();await settle();
  assert.equal(h.document.querySelector('#weavy-credits-extension'),null);
  assert.equal(h.messages.length,n);assert.deepEqual(h.clearedIntervals,[1,2]);
+});
+
+test('BFCache during a drag cancels the gesture and unblocks fresh dock summaries',async()=>{
+ const data={runs:[cleanRun({workspaceId:'w',fileId:'f',runId:'r',nodeId:'n',model:'Recraft V3',status:'completed',resultCount:1})]};
+ const h=setup(data);await settle();
+ const dock=h.shadow().querySelector('.dock');
+ const fire=(target,type,x)=>target.dispatchEvent(Object.assign(new h.window.Event(type,{bubbles:true,cancelable:true}),
+  {pointerId:1,button:0,clientX:x,clientY:20,persisted:true}));
+ fire(dock,'pointerdown',30);fire(h.window,'pointermove',80);h.flushFrames();
+ assert.ok(dock.classList.contains('is-dragging'));
+ fire(h.window,'pagehide');data.runs=[cleanRun({...data.runs[0],resultCount:2})];
+ fire(h.window,'pageshow');await settle();
+ assert.ok(!dock.classList.contains('is-dragging'));
+ assert.match(dock.querySelector('.value').textContent,/≈ 10/);
+ assert.ok(!h.messages.some(m=>m.type==='position'));
 });

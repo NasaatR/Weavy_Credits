@@ -34,16 +34,23 @@ export function applyPageAppearance(settings) {
   root.style.setProperty('--font', (settings.fontSize ?? 14) + 'px');
 }
 
+export function appendAppearancePreset(presets, name, values) {
+  // Match cleanSettings' persisted capacity without silently dropping either end.
+  if (presets.length >= 20) throw Error(tr('Сохранено 20 пресетов. Удалите один, чтобы добавить новый.',
+    'You have 20 presets. Delete one to save a new one.'));
+  return [...presets, { id: 'custom-' + crypto.randomUUID(), name, values: APPEARANCE.snapshot(values) }];
+}
+
 export function appearanceSections(
   settings,
-  { el, btn, actions, save, saveSettings, download, openSnapshot, registerFlush, onDraft }
+  { el, btn, actions, save, saveSettings, download, openSnapshot, registerFlush, onDraft, onPickerClose }
 ) {
   let value = APPEARANCE.snapshot(settings.appearance);
   let savedValue = APPEARANCE.snapshot(settings.appearance);
   let customPresets = APPEARANCE.sanitizePresets(settings.customPresets);
   let timer = null;
-  let busy = false;
-  let pending = false;
+  let busy = 0;
+  let activeSave, savedSeq = 0;
   let saveSeq = 0;
   let dirty = false;
 
@@ -88,6 +95,20 @@ export function appearanceSections(
   const presetWrap = el('div', { class: 'preset-pills', role: 'group', 'aria-label': tr('Пресеты дока', 'Widget presets') });
   const customBadge = el('span', { class: 'badge preset-custom-badge', hidden: true }, tr('Изменён', 'Modified'));
 
+  const updatePresets = async next => {
+    if (savePresetBtn.disabled) return;
+    savePresetBtn.disabled = true;
+    presetWrap.inert = true;
+    try {
+      await saveSettings({customPresets:next}, {customPresets});
+      customPresets = next;
+      syncPresetBar();
+    } finally {
+      savePresetBtn.disabled = false;
+      presetWrap.inert = false;
+    }
+  };
+
   const syncPresetBar = () => {
     const matched = APPEARANCE.detectPreset(value, customPresets, APPEARANCE.dockKeys);
     customBadge.hidden = !!matched;
@@ -126,29 +147,9 @@ export function appearanceSections(
         p.name
       );
       b.onclick = () => commitImmediate({ ...value, ...p.values });
-      const del = el(
-        'button',
-        {
-          type: 'button',
-          class: 'preset-del-btn',
-          title: tr(`Удалить пресет «${p.name}»`, `Delete preset “${p.name}”`),
-          'aria-label': tr(`Удалить пресет ${p.name}`, `Delete preset ${p.name}`)
-        },
-        '×'
-      );
-      del.onclick = async () => {
-        customPresets = customPresets.filter(x => x.id !== p.id);
-        settings.customPresets = customPresets;
-        syncPresetBar();
-        if (saveSettings) {
-          try { await saveSettings({ customPresets }); }
-          catch (error) {
-            status.dataset.state = 'error';
-            status.textContent = tr('Не сохранено · ', 'Could not save · ') + error.message;
-            return;
-          }
-        }
-      };
+      const del = btn('×', () => updatePresets(customPresets.filter(x => x.id !== p.id)), 'preset-del-btn');
+      del.title = tr(`Удалить пресет «${p.name}»`, `Delete preset “${p.name}”`);
+      del.setAttribute('aria-label', del.title);
       chip.append(b, del);
       presetWrap.append(chip);
     }
@@ -166,37 +167,39 @@ export function appearanceSections(
     syncPresetBar();
   };
 
-  const persist = async () => {
+  const saveDraft = async () => {
     clearTimeout(timer);
     timer = null;
-    if (busy) {
-      pending = true;
-      return;
-    }
-    busy = true;
-    pending = false;
+    // The worker serializes writes. Dispatch even during pagehide when an
+    // earlier save has not replied yet, or the final draft may be lost.
+    busy++;
     const seq = ++saveSeq;
     const snapshot = APPEARANCE.snapshot(value);
     status.dataset.state = 'saving';
     status.textContent = tr('Сохранение…', 'Saving…');
     try {
       await save(snapshot);
-      savedValue = snapshot;
+      if (seq > savedSeq) {
+        savedSeq = seq;
+        savedValue = snapshot;
+      }
       if (seq === saveSeq) {
         dirty = false;
         status.dataset.state = 'ok';
         status.textContent = tr('✓ Сохранено', '✓ Saved');
       }
+      return true;
     } catch (e) {
       if (seq === saveSeq) {
         status.dataset.state = 'error';
         status.textContent = tr('Не сохранено: ', 'Could not save · ') + e.message;
       }
+      return false;
     } finally {
-      busy = false;
-      if (pending) persist();
+      busy--;
     }
   };
+  const persist = () => (activeSave = saveDraft());
 
   const previewChange = (key, v) => {
     saveSeq++;
@@ -218,11 +221,8 @@ export function appearanceSections(
   };
 
   registerFlush?.(() => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-      if (dirty) return persist();
-    }
+    if (dirty && (timer !== null || !busy)) return persist();
+    return busy ? activeSave : undefined;
   });
 
   const commitImmediate = nextValues => {
@@ -267,6 +267,7 @@ export function appearanceSections(
       value: value[key],
       getDefault: () => getDefaultFor(key),
       ...extra,
+      onClose: onPickerClose,
       onPreview: hex => previewChange(key, hex),
       onCommit: hex => commitKey(key, hex),
       onReset: def => commitKey(key, def)
@@ -315,11 +316,7 @@ export function appearanceSections(
 
   const savePresetBtn = btn(tr('+ В пресеты', '+ Save preset'), async () => {
     const name = tr('Мой стиль ', 'My style ') + (customPresets.length + 1);
-    const nextPreset = { id: 'custom-' + crypto.randomUUID(), name, values: APPEARANCE.snapshot(value) };
-    customPresets = APPEARANCE.sanitizePresets([...customPresets, nextPreset]).slice(0, 20);
-    settings.customPresets = customPresets;
-    syncPresetBar();
-    if (saveSettings) await saveSettings({ customPresets });
+    await updatePresets(appendAppearancePreset(customPresets, name, value));
     status.dataset.state = 'ok';
     status.textContent = tr(`✓ Пресет «${name}» сохранён`, `✓ Saved preset “${name}”`);
   });

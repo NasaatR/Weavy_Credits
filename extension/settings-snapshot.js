@@ -454,7 +454,10 @@ export function openSettingsSnapshotDialog({
       actionPending=true;
       try{await fn(event);}
       catch(error){
-        validationBox.textContent=tr('Не удалось применить настройки — ', 'Could not apply settings — ')+error.message;
+        const message = validationBox.querySelector('.snapshot-error') || document.createElement('p');
+        message.className = 'small warn snapshot-error';
+        message.textContent=tr('Не удалось применить настройки — ', 'Could not apply settings — ')+error.message;
+        validationBox.prepend(message);
         validationBox.setAttribute('role','alert');
       }finally{actionPending=false;}
     });
@@ -609,6 +612,10 @@ export function openSettingsSnapshotDialog({
       const f = fileInput.files?.[0];
       fileInput.onchange = null;
       if (!f || before!==revision || !dialog.isConnected) return;
+      parsedSnapshot = null;
+      applyBtn.disabled = promoteBtn.disabled = savePresetBtn.disabled = true;
+      validationBox.setAttribute('role','status');
+      validationBox.textContent=tr('Чтение файла…', 'Reading file…');
       try{
         if(f.size>1024*1024)throw Error(tr('Размер файла превышает 1 МБ.', 'File exceeds 1 MB.'));
         const contents=await f.text();
@@ -616,7 +623,8 @@ export function openSettingsSnapshotDialog({
         area.value=contents;
         validate();
       }catch(error){
-        if(before!==revision)return;
+        if(before!==revision||!dialog.isConnected)return;
+        validationBox.setAttribute('role','alert');
         parsedSnapshot=null;
         applyBtn.disabled=promoteBtn.disabled=savePresetBtn.disabled=true;
         validationBox.textContent=error.message;

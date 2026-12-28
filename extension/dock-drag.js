@@ -30,5 +30,6 @@ export function attachDockDrag({dock,viewport,save,onEnd=()=>{},now=Date.now,req
   try{dock.setPointerCapture?.(e.pointerId);}catch{}e.stopPropagation?.();
  };
  dock.addEventListener('pointerdown',down);dock.addEventListener('lostpointercapture',finish);
- return {get active(){return !!gesture;},get suppressClick(){return !!gesture?.moved||now()<suppressUntil;},destroy(){finish();dock.removeEventListener('pointerdown',down);dock.removeEventListener('lostpointercapture',finish);}};
+ const discard=()=>{pending=null;finish();};
+ return {get active(){return !!gesture;},get suppressClick(){return !!gesture?.moved||now()<suppressUntil;},discard,destroy(){discard();dock.removeEventListener('pointerdown',down);dock.removeEventListener('lostpointercapture',finish);}};
 }

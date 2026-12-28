@@ -1,6 +1,6 @@
 import {tr, settingsLanguage, setSettingsLanguage, languagePicker} from './settings-language.js';
 import {creditSum, affordableUnits} from './credit-values.js';
-import {appearanceSections, applyPageAppearance} from './appearance-ui.js';
+import {appearanceSections, appendAppearancePreset, applyPageAppearance} from './appearance-ui.js';
 import {
   sliderWithInput,
   segmentedControl,
@@ -24,6 +24,7 @@ import {
 } from './estimator.js';
 import {APPEARANCE} from './appearance.js';
 import {openCommandPalette} from './command-palette.js';
+import {blocksShortcut, plainKey} from './keyboard.js';
 import {modelPicker, closeActivePicker} from './model-picker.js';
 import {availableModels, modelValue} from './model-list.js';
 import {VERSION} from './version.js';
@@ -34,6 +35,7 @@ import {CREDIT_PLANS, effectiveMoneySettings, moneyPlan, planName, PLAN_REFERENC
 import {
   DEFAULTS,
   cleanSettings,
+  sanitizeEstimatorTemplates,
   summarize,
   centralCredits,
   reportTotal,
@@ -85,8 +87,12 @@ let pendingFlushes = [], lastTopbarH = -1, lastStickyH = -1, stickyControlsObser
 const flushPendingSettings = (keep=false) => {
   const list = pendingFlushes;
   if(!keep) pendingFlushes = [];
-  for (const fn of list) { try { fn?.(); } catch {} }
+  return Promise.all(list.map(fn => fn()));
 };
+async function saveBeforeChange() {
+  const saved = await flushPendingSettings(true);
+  if (saved.includes(false)) throw Error(tr('Не удалось сохранить настройки.', 'Could not save settings.'));
+}
 const updateStickyMetrics = () => {
   const topbar = document.querySelector('.topbar');
   const topH = topbar ? Math.round(topbar.getBoundingClientRect().height) : 0;
@@ -203,7 +209,7 @@ $('#message').onclick = () => { clearTimeout(toast.timer); $('#message').hidden 
 
 async function rpc(m) {
   const r = await chrome.runtime.sendMessage(m);
-  if (r?.error) throw Error(r.error);
+  if (!r || r.error) throw Error(r?.error || 'Нет ответа от расширения. Повторите действие.');
   return r;
 }
 function bindDialogReturnFocus(d, opener) {
@@ -232,9 +238,13 @@ function ask(title, description) {
     if (!d.open) d.showModal();
   });
 }
-async function mutate(m) { await rpc(m); await load(); }
+async function mutate(m) {
+  if (m.type === 'undo' || m.type === 'redo' || m.type === 'restore' && m.replaceSettings) await saveBeforeChange();
+  await rpc(m);
+  await load();
+}
 
-function download(name, body, type = 'application/json') {
+function download(name, body, type = name.endsWith('.txt') ? 'text/plain;charset=utf-8' : 'application/json') {
   const b = new Blob([typeof body === 'string' ? body : JSON.stringify(body, null, 2)], { type });
   const url = URL.createObjectURL(b), a = el('a', { href: url, download: name });
   a.click();
@@ -275,9 +285,11 @@ const workspaceIds = () => {
   return ids.length ? ids : known.length === 1 ? known : [];
 };
 
-async function load(renderNow = true) {
+async function load({renderNow = true, background = false} = {}) {
   const request = ++loadSequence, data = await rpc({ type: 'get', tabId });
   if (request !== loadSequence) return;
+  // The user may have opened a picker or left the report while the worker was reading.
+  if (background && deferWhileEditing()) return;
   state = data.state;
   context = data.context;
   session = data.session;
@@ -288,13 +300,14 @@ async function load(renderNow = true) {
   summaryValue = null;
   nameStatsState = null;
   nameStats = null;
-  if (state.settings.autoFollow && lastActive !== context?.fileKey) {
-    lastActive = context?.fileKey || null;
+  const activeFile = context?.fileKey ?? null;
+  if (state.settings.autoFollow && lastActive !== activeFile) {
+    lastActive = activeFile;
     selected = new Set(lastActive ? [lastActive] : []);
   }
   selected = new Set([...selected].filter(k => state.files[k]));
   setTheme();
-  if (renderNow) render();
+  if (renderNow && (!background || view === 'report')) render();
 }
 
 function render() {
@@ -391,8 +404,8 @@ function moneyBlock(value, maxValue = null, ms = moneySettings()) {
   return el(
     'div',
     { class: 'money' },
-    el('div', {}, el('span', { class: 'label' }, 'USD'), el('strong', {}, range(m.usd, hi.usd))),
-    el('div', {}, el('span', { class: 'label' }, 'RUB'), el('strong', {}, range(m.rub, hi.rub)))
+    el('div', {}, el('strong', {}, range(m.usd, hi.usd)), el('span', { class: 'label' }, ' USD')),
+    el('div', {}, el('strong', {}, range(m.rub, hi.rub)), el('span', { class: 'label' }, ' ₽'))
   );
 }
 
@@ -484,9 +497,13 @@ function renderReport() {
     'section',
     { class: 'hero' },
     scopeBar(reportScope,session,chooseScope),
-    el('div', { class: 'label' }, sum.estimateCount ? `Оценка расхода · ${periodSuffix}` : sum.actualCount ? `Фактические списания · ${periodSuffix}` : `Расход · ${periodFilter === 'all' ? 'данных недостаточно' : periodSuffix}`),
-    el('div', { class: 'total' }, total === null ? '—' : (sum.estimateCount ? '≈ ' : '') + fmt(total), el('small', {}, 'кредитов')),
-    moneyBlock(total, null, ms)
+    el('div', { class: 'hero-head' },
+      el('div', { class: 'hero-amount' },
+        el('div', { class: 'total' }, total === null ? '—' : (sum.estimateCount ? '≈ ' : '') + fmt(total), el('small', {}, 'кредитов')),
+        el('div', { class: 'label' }, sum.estimateCount ? `Оценка расхода · ${periodSuffix}` : sum.actualCount ? `Фактические списания · ${periodSuffix}` : `Расход · ${periodFilter === 'all' ? 'данных недостаточно' : periodSuffix}`)
+      ),
+      moneyBlock(total, null, ms)
+    )
   );
   if (!history) {
     hero.append(el('div',{class:'session-note'},sessionNote(reportScope,session)));
@@ -590,7 +607,7 @@ function renderReport() {
     topModelBreakdown(sum, ms),
     dailySpendBreakdown(sum, ms),
     el('p', { class: 'small muted' }, 'Записей: ' + sum.total + ' · нод: ' + sum.nodes + '. Шкала не включает диапазоны. История: частичная, полнота не подтверждена. Последнее обновление: ' + date(state.updatedAt)),
-    el('p', { class: 'small muted' }, '10 000 кр. = ' + fmt(ms.usdPer10k) + ' USD · 1 USD = ' + fmt(state.settings.rubPerUsd, 4) + ' RUB. Округление только при отображении.'),
+    el('p', { class: 'small muted' }, '10 000 кр. = ' + fmt(ms.usdPer10k) + ' USD · 1 USD = ' + fmt(state.settings.rubPerUsd, 4) + ' ₽. Округление только при отображении.'),
     el('p', { class: 'small muted' }, 'Деньги — эквивалент по выбранной цене кредита и текущему курсу, не история платежей. Списания учитываются только по операциям debit со стабильным ID; предварительная цена в итог не входит.')
   );
   if (state.native?.lastSeen) details.append(el('p', { class: 'small muted' }, 'Weavy: распознано ' + Object.keys(state.files).length + ' файлов и ' + Object.keys(state.runs).length + ' записей генераций. Доступные старые результаты оцениваются автоматически; неизвестные параметры цены дают диапазон.'));
@@ -802,7 +819,7 @@ function inlineModel(r, scope = 'run', area = 'rows') {
         await rpc({ type: 'assignModel', key: runKey(r), scope, target });
         recentlyAssigned.add(k);
         deferredRefresh = false;
-        await load(false);
+        await load({renderNow:false});
         if (sequence !== assignmentSequence) return;
         render();
         const next = [...document.querySelectorAll('.model-picker')].find(n => n.dataset.assignmentKey === k && n.dataset.pickerArea === area);
@@ -811,9 +828,9 @@ function inlineModel(r, scope = 'run', area = 'rows') {
           const current = next.getBoundingClientRect().top;
           window.scrollBy({ top: current - top, behavior: 'instant' });
         }
-      } finally { busy--; }
+      } finally { busy--; resumeRefresh(); }
     },
-    onClose: () => { if (deferredRefresh && !busy) { deferredRefresh = false; load().catch(e => toast(e.message)); } }
+    onClose: resumeRefresh
   });
   picker.dataset.assignmentKey = k;
   picker.dataset.pickerArea = area;
@@ -998,7 +1015,7 @@ function budgetEditor() {
       return commit(n);
     },'primary');
     amount.addEventListener('keydown',e=>{
-      if(!e.isComposing && ['Enter','NumpadEnter'].includes(e.code)){e.preventDefault();save.click();}
+      if(plainKey(e) && ['Enter','NumpadEnter'].includes(e.code)){e.preventDefault();save.click();}
     });
     const children=[field('Бюджет, кредиты',amount)];
     if(expected!==saved)children.push(el('p',{class:'small',role:'status'},
@@ -1138,10 +1155,18 @@ function estimatorSection(allModels, ms) {
         'aria-label': `Удалить шаблон ${tpl.name}`
       }, '×');
       del.onclick = async () => {
+        if (del.disabled) return;
+        del.disabled = true;
         const next = customTpls.filter(x => x.id !== tpl.id);
-        await rpc({ type: 'settings', settings: { estimatorTemplates: next } });
-        state.settings.estimatorTemplates = next;
-        paintTemplates();
+        try {
+          await rpc({ type: 'settings', settings: { estimatorTemplates: next }, expected: { estimatorTemplates: customTpls } });
+          state.settings.estimatorTemplates = next;
+          paintTemplates();
+        } catch (error) {
+          toast(error.message, 'error');
+        } finally {
+          del.disabled = false;
+        }
       };
       chip.append(b, del);
       pills.append(chip);
@@ -1283,7 +1308,7 @@ function estimatorSection(allModels, ms) {
       el('strong', {}, `${isRange ? '≈ ' : ''}${fmt(est.central)} кр.` + (isRange ? ` (диапазон ${range(est.min, est.max)})` : '')),
       el('p', { class: 'small muted' },
         `${est.count} × ${isRange ? '≈ ' : ''}${fmt(est.unitCentral)} кр.` +
-        (est.money.usd != null ? ` · ${fmt(est.money.usd)} USD / ${fmt(est.money.rub)} RUB` : '') +
+        (est.money.usd != null ? ` · ${fmt(est.money.usd)} USD / ${fmt(est.money.rub)} ₽` : '') +
         ' · предварительная смета по каталогу'
       )
     );
@@ -1353,23 +1378,26 @@ function estimatorSection(allModels, ms) {
       { class: 'money-result' },
       el('strong', {}, `Итого по смете: ${total.min !== total.max ? '≈ ' : ''}${fmt(total.central)} кр.`),
       el('p', { class: 'small muted' },
-        (total.money.usd != null ? `${fmt(total.money.usd)} USD / ${fmt(total.money.rub)} RUB · ` : '') +
+        (total.money.usd != null ? `${fmt(total.money.usd)} USD / ${fmt(total.money.rub)} ₽ · ` : '') +
         `позиций: ${total.count}` + (total.unknown ? ` · без цены: ${total.unknown}` : '')
       )
     ));
     const tplName = input('estimatorTplName', '', 'text', { placeholder: 'Название шаблона…', maxlength: 60, 'aria-label': 'Название шаблона сметы' });
     const saveTplBtn = btn('+ Шаблон', async () => {
+      if (state.settings.estimatorTemplates.length >= 20) throw Error('Сохранено 20 шаблонов. Удалите один, чтобы добавить новый.');
+      if (planItems.length > 25) throw Error('В шаблон помещается до 25 позиций. Сократите смету перед сохранением.');
       const name = tplName.value.trim() || ('Смета ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }));
       const nextTpl = {
         id: 'tpl-' + (typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : Date.now()),
         name,
         items: planItems.map(i => ({ model: i.model, count: i.count, parameters: i.parameters || {} }))
       };
-      const estimatorTemplates = [...(state.settings.estimatorTemplates || []), nextTpl].slice(-20);
-      await rpc({ type: 'settings', settings: { estimatorTemplates } });
+      const estimatorTemplates = sanitizeEstimatorTemplates([...state.settings.estimatorTemplates, nextTpl]);
+      await rpc({ type: 'settings', settings: { estimatorTemplates }, expected: { estimatorTemplates: state.settings.estimatorTemplates } });
       state.settings.estimatorTemplates = estimatorTemplates;
       tplName.value = '';
       paintTemplates();
+      delete copyStatus.dataset.copyFeedback;
       copyStatus.dataset.state = 'ok';
       copyStatus.textContent = `✓ Шаблон «${name}» сохранён`;
     });
@@ -1377,7 +1405,7 @@ function estimatorSection(allModels, ms) {
     copyPlanBtn.onclick = copyTextWithFallback({
       getText: async () => {
         const lines = planItems.map(i => `- ${i.count}x ${i.model}${Object.keys(i.parameters || {}).length ? ' (' + Object.entries(i.parameters).map(([k, v]) => `${k}=${v}`).join(', ') + ')' : ''}: ${i.estimate.kind === 'estimate' ? fmt(i.estimate.central) + ' кр.' : 'нет цены'}`);
-        return `Смета Weavy Credits (план до запуска)\n${lines.join('\n')}\nИтого: ${fmt(total.central)} кр.${total.money.usd != null ? ` (${fmt(total.money.usd)} USD / ${fmt(total.money.rub)} RUB)` : ''}`;
+        return `Смета Weavy Credits (план до запуска)\n${lines.join('\n')}\nИтого: ${fmt(total.central)} кр.${total.money.usd != null ? ` (${fmt(total.money.usd)} USD / ${fmt(total.money.rub)} ₽)` : ''}`;
       },
       filename: 'weavy-credits-plan.txt',
       download,
@@ -1390,6 +1418,7 @@ function estimatorSection(allModels, ms) {
       pitchBar(format=>{
         try {
           downloadPitch(buildPlanPitch(planItems,ms,state.mappings),format);
+          delete copyStatus.dataset.copyFeedback;
           copyStatus.textContent='Предварительная смета · '+(format==='md'?'Markdown':format.toUpperCase());
         } catch(e) { toast(e.message,'error'); }
       }),
@@ -1527,6 +1556,8 @@ function renderCatalog() {
 }
 
 function costLabel(c) { return c.kind === 'actual' ? fmt(c.credits) + ' кр.' : c.kind === 'estimate' ? '≈ ' + fmt(centralCredits(c)) + ' кр.' : 'Без оценки'; }
+const recordForms = new Intl.PluralRules('ru');
+const recordCount = n => n + ' ' + ({one:'запись',few:'записи'}[recordForms.select(n)] || 'записей');
 
 function drawRows(sum) {
   const out = $('#rows');
@@ -1594,15 +1625,18 @@ function drawRows(sum) {
   const frag = document.createDocumentFragment();
   for (const item of sorted.slice(0, rowPageLimit)) {
     const [k, rr] = item, { a, e, u, estimateCentral } = stats.get(k);
+    const meta = el('div', { class: 'row-meta small muted' },
+      el('div', {}, recordCount(rr.length) + (u.length ? ' · ' + u.length + ' без оценки' : '') + (a.length && e.length ? ' · включает факт и оценку' : '')));
+    if (group === 'nodes') meta.append(el('div', {}, [...new Set(rr.map(modelOf))].join(' · ')));
     const box = el('article', { class: 'row' + (rr.some(needsModel) ? ' needs-model' : '') },
       el('div', { class: 'rowtop' }, el('span', { class: 'rowtitle' }, title(item)), el('span', { class: 'amount' }, a.length || e.length ? (e.length ? '≈ ' : '') + fmt(a.reduce((n, r) => n + r.cost.credits, 0) + estimateCentral) + ' кр.' : 'Без оценки')),
-      el('p', { class: 'small muted' }, rr.length + ' записей' + (u.length ? ' · ' + u.length + ' без оценки' : '') + (a.length && e.length ? ' · включает факт и оценку' : '')));
-    if (group === 'nodes') box.append(el('p', { class: 'small muted' }, [...new Set(rr.map(modelOf))].join(' · ')));
+      el('div', { class: 'row-overview' }, meta, group === 'models'
+        ? btn('Показать ноды', () => { nodeModel = modelOf(rr[0]); group = 'nodes'; render(); })
+        : btn('Показать в Weavy', () => showRun(u[0] || rr[0]))));
     const edits = new Map();
     for (const r of rr) if (r.cost.kind !== 'actual' && (needsModel(r) || modelAssignment(r, state.modelAssignments))) edits.set(fixKey(r), r);
     for (const r of edits.values()) { if (group === 'models') box.append(el('p', { class: 'small' }, sourceModelName(r))); box.append(inlineModel(r, groupScope(r))); }
     for (const why of [...new Set(u.map(r => r.cost.reason))].filter(Boolean).slice(0, 3)) box.append(el('p', { class: 'small warn' }, why));
-    box.append(actions(group === 'models' ? btn('Показать ноды', () => { nodeModel = modelOf(rr[0]); group = 'nodes'; render(); }) : btn('Показать в Weavy', () => showRun(u[0] || rr[0]))));
     frag.append(box);
   }
   if (sorted.length > rowPageLimit) frag.append(more(sorted.length));
@@ -1621,22 +1655,16 @@ async function copySummary(e) {
   const { sum: s } = periodSummary(), total = reportTotal(s), names = [...selected].map(k => state.files[k]?.name || k).join(', ');
   const periodLabel = PERIOD_FILTERS.find(p => p.id === periodFilter)?.label || 'Всё время';
   const m = total === null ? { usd: null, rub: null } : money(total, moneySettings());
-  const text = `${state.settings.title} · ${SCOPES[reportScope]}\nФайлы: ${names || 'не выбраны'}${periodFilter !== 'all' ? `\nПериод: ${periodLabel}` : ''}\n${s.estimateCount ? 'Средняя оценка' : 'Подтверждённый расход'}: ${total === null ? 'нет данных' : fmt(total)} кр. (${fmt(m.usd)} USD / ${fmt(m.rub)} RUB)\nПодтверждено списанием: ${s.actualCount}; по тарифам: ${s.estimateCount}; из них с диапазоном: ${s.rangeCount}.\nПокрытие: ${s.actualCount + s.estimateCount}/${s.total}, без оценки: ${s.unknown}. История частичная.\nДля диапазонов взята середина; точное списание не подтверждено.\n10 000 кр. = ${fmt(moneySettings().usdPer10k)} USD. 1 USD = ${fmt(state.settings.rubPerUsd, 4)} RUB.\nОбновлено: ${date(state.updatedAt)}`;
-  const triggerBtn = e?.currentTarget || document.activeElement;
-  try {
-    if (typeof navigator?.clipboard?.writeText !== 'function') throw Error('Clipboard unavailable');
-    await navigator.clipboard.writeText(text);
-    toast('Сводка скопирована.');
-  } catch {
-    await copyTextWithFallback({
-      getText: async () => text,
-      filename: 'weavy-credits-summary.txt',
-      download,
-      triggerBtn,
-      dialogTitle: 'Сводка расхода',
-      okMessage: 'Сводка скопирована.'
-    })();
-  }
+  const text = `${state.settings.title} · ${SCOPES[reportScope]}\nФайлы: ${names || 'не выбраны'}${periodFilter !== 'all' ? `\nПериод: ${periodLabel}` : ''}\n${s.estimateCount ? 'Средняя оценка' : 'Подтверждённый расход'}: ${total === null ? 'нет данных' : fmt(total)} кр. (${fmt(m.usd)} USD / ${fmt(m.rub)} ₽)\nПодтверждено списанием: ${s.actualCount}; по тарифам: ${s.estimateCount}; из них с диапазоном: ${s.rangeCount}.\nПокрытие: ${s.actualCount + s.estimateCount}/${s.total}, без оценки: ${s.unknown}. История частичная.\nДля диапазонов взята середина; точное списание не подтверждено.\n10 000 кр. = ${fmt(moneySettings().usdPer10k)} USD. 1 USD = ${fmt(state.settings.rubPerUsd, 4)} RUB.\nОбновлено: ${date(state.updatedAt)}`;
+  const triggerBtn = e?.currentTarget;
+  await copyTextWithFallback({
+    getText: () => text,
+    filename: 'weavy-credits-summary.txt',
+    download,
+    triggerBtn,
+    dialogTitle: 'Сводка расхода',
+    onSuccess: () => toast('Сводка скопирована.')
+  })();
 }
 
 function renderSettings() {
@@ -1747,8 +1775,7 @@ function renderSettings() {
         toast(tr('Снимок применён и сохранён как ваши настройки по умолчанию.', 'Applied and saved as your defaults.'));
       },
       onSavePreset: async (name, app) => {
-        const nextPreset = { id: 'custom-' + crypto.randomUUID(), name, values: app };
-        const customPresets = [...(state.settings.customPresets || []), nextPreset].slice(-20);
+        const customPresets = appendAppearancePreset(snapshotBaseline.customPresets, name, app);
         await applySettings({customPresets,appearance:app});
         toast(tr(`Пресет «${name}» сохранён.`, `Saved preset “${name}”.`));
       }
@@ -1760,18 +1787,19 @@ function renderSettings() {
   pasteBtn.title=tr('Импорт снимка с просмотром изменений (I)', 'Review and import a snapshot (I)');
   const promoteCurrentBtn = btn(tr('Сделать моими по умолчанию', 'Save as defaults'), async () => {
     const snapshotSource = { ...state.settings, ...draft, appearance: appearanceDraft };
-    flushPendingSettings();
+    await saveBeforeChange();
     const userDefaults = promoteToUserDefaults(snapshotSource);
     await mutate({ type: 'settings', settings: { userDefaults } });
     toast(tr('Текущие настройки и оформление сохранены как «Мои по умолчанию».', 'Current settings and appearance saved as your defaults.'));
   });
 
   const resetGeneralBtn = btn(tr('Сбросить основные', 'Reset general'), async () => {
+    await saveBeforeChange();
     const base = s.userDefaults?.general || {};
     const patch = {
       title: base.title ?? DEFAULTS.title,
       theme:base.theme ?? DEFAULTS.theme,
-      appearance:{...s.appearance,...APPEARANCE.themeDefaults(base.theme ?? DEFAULTS.theme)},
+      appearance:{...appearanceDraft,...APPEARANCE.themeDefaults(base.theme ?? DEFAULTS.theme)},
       fontSize: base.fontSize ?? DEFAULTS.fontSize,
       panelScale: base.panelScale ?? DEFAULTS.panelScale,
       budgetAlertPercent: base.budgetAlertPercent ?? DEFAULTS.budgetAlertPercent,
@@ -1904,6 +1932,7 @@ function renderSettings() {
         promoteCurrentBtn,
         resetGeneralBtn,
         ...(s.userDefaults ? [btn(tr('Сбросить в заводские', 'Factory reset'), async () => {
+          await saveBeforeChange();
           await mutate({ type: 'settings', settings: { ...DEFAULTS, customPresets: state.settings.customPresets } });
           toast(tr('Восстановлены заводские настройки.', 'Factory settings restored.'));
         })] : [])
@@ -1971,13 +2000,14 @@ function renderSettings() {
       el, btn, field, input, actions, download,
       openSnapshot,
       registerFlush: fn => pendingFlushes.push(fn),
+      onPickerClose: resumeRefresh,
       onDraft: value => { appearanceDraft = value; },
       save: async value => {
         await rpc({ type: 'settings', settings: { appearance: value } });
         state.settings.appearance = value;
       },
-      saveSettings: async patch => {
-        await rpc({ type: 'settings', settings: patch });
+      saveSettings: async (patch, expected) => {
+        await rpc({ type: 'settings', settings: patch, expected });
         Object.assign(state.settings, cleanSettings({ ...state.settings, ...patch }));
       }
     }),
@@ -2148,7 +2178,7 @@ function moneyControls(s, { onChange } = {}) {
         : tr('Цена пополнения ', 'Top-up price for ') + planName(planVal) + tr('. Кредиты подписки могут иметь другую стоимость.', '. Subscription credits may have a different price.');
     packagePrice.disabled = packageCredits.disabled = planVal !== 'custom';
     preview.replaceChildren(
-      el('strong', {}, price == null ? tr('Денежная цена не определена', 'No money value available') : tr('1 000 кр. = ', '1,000 cr. = ') + fmt(price / 10) + ' USD' + (draft.rubPerUsd != null ? ' / ' + fmt(price / 10 * draft.rubPerUsd) + ' RUB' : '')),
+      el('strong', {}, price == null ? tr('Денежная цена не определена', 'No money value available') : tr('1 000 кр. = ', '1,000 cr. = ') + fmt(price / 10) + ' USD' + (draft.rubPerUsd != null ? ' / ' + fmt(price / 10 * draft.rubPerUsd) + tr(' ₽', ' RUB') : '')),
       el('p', { class: 'small muted' }, tr('Цена кредита: ', 'Price per credit · ') + (price == null ? '—' : fmt(price / 10000, 6) + ' USD') + tr('. Изменение тарифа не меняет расход в кредитах.', '. Changing the plan keeps credit usage unchanged.'))
     );
   };
@@ -2219,11 +2249,11 @@ function moneyControls(s, { onChange } = {}) {
     preview,
     el('details', {}, el('summary', {}, tr('Точная цена за 10 000 кредитов', 'Exact price per 10,000 credits')), field(tr('Цена 10 000 кредитов, USD', 'Price per 10,000 credits, USD'), usd)),
     fxCtrl.el,
-    field('1 USD = … RUB', rub),
+    field(tr('1 USD = … ₽', '1 USD = … RUB'), rub),
     el('p', { class: 'small muted' }, tr('Курс ЦБ на ', 'Central bank rate as of ') + (s.fxDate || tr('неизвестную дату', 'unknown date')) + tr('. При ошибке обновления остаётся последний полученный курс.', '. If the update fails, the last rate stays in use.')),
     btn(tr('Обновить курс ЦБ', 'Refresh exchange rate'), async () => {
       await rpc({ type: 'refreshFx' });
-      await load(false);
+      await load({renderNow:false});
       rub.value = String(state.settings.rubPerUsd);
       fxCtrl.setValue('auto');
       info();
@@ -2363,8 +2393,8 @@ function appendNativeData() {
 
 const changeTheme = async theme => {
   if(!state)return;
-  flushPendingSettings();
   try {
+    await saveBeforeChange();
     await mutate({type:'settings',settings:{
       theme, appearance:{...state.settings.appearance,...APPEARANCE.themeDefaults(theme)}
     }});
@@ -2416,7 +2446,8 @@ function buildPaletteCommands() {
       title: 'Пресет дока: ' + p.name,
       subtitle: p.id.startsWith('custom-') ? 'Пользовательский стиль' : 'Встроенный пресет',
       keywords: 'preset пресет стиль ' + p.name,
-      run: () => {
+      run: async () => {
+        await saveBeforeChange();
         const nextApp = { ...APPEARANCE.snapshot(state.settings.appearance) };
         if (p.id.startsWith('custom-')) Object.assign(nextApp, p.values);
         else for (const k of APPEARANCE.dockKeys) nextApp[k] = p.values[k];
@@ -2476,15 +2507,15 @@ if (cmdBtn) {
   cmdBtn.onclick = () => {
     closeActiveColorPicker();
     closeActivePicker();
-    openCommandPalette({ commands: buildPaletteCommands(), triggerEl: cmdBtn });
+    openCommandPalette({ commands: buildPaletteCommands(), triggerEl: cmdBtn, onError: e => toast(e.message, 'error') });
   };
 }
 
 for (const [index, b] of navButtons.entries()) {
   b.onclick = () => { view = b.dataset.view; render(); };
   b.onkeydown = e => {
-    if(e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-    const code=e.code||e.key;
+    if(!plainKey(e) || blocksShortcut(e)) return;
+    const code=e.code;
     const next = code === 'ArrowRight' ? (index + 1) % navButtons.length : code === 'ArrowLeft' ? (index - 1 + navButtons.length) % navButtons.length : code === 'Home' ? 0 : code === 'End' ? navButtons.length - 1 : -1;
     if (next < 0) return;
     e.preventDefault();
@@ -2495,34 +2526,23 @@ for (const [index, b] of navButtons.entries()) {
 }
 
 document.addEventListener?.('keydown', e => {
-  if (!state || e.defaultPrevented || e.repeat || e.isComposing || e.getModifierState?.('AltGraph')) return;
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyK' || (!e.code && ['k', 'K', 'л', 'Л'].includes(e.key)))) {
-    if (document.querySelector('dialog[open]')) return;
-    e.preventDefault();
-    closeActiveColorPicker();
-    closeActivePicker();
-    openCommandPalette({ commands: buildPaletteCommands(), triggerEl: document.activeElement });
-    return;
-  }
-  if (document.querySelector('dialog[open], .color-popover:not([hidden])')) return;
+  if (!state || blocksShortcut(e)) return;
   if ((view==='report' || view==='catalog' && document.querySelector('.estimator-card[open]')) && reportKey(e)) return;
-  const target = e.target;
-  const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
-  if (((e.code === 'Slash' && e.shiftKey) || !e.code && e.key === '?') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  const command = e.ctrlKey || e.metaKey;
+  if (!e.altKey && ((command && !e.shiftKey && e.code === 'KeyK') ||
+      (!command && e.shiftKey && e.code === 'Slash'))) {
     e.preventDefault();
-    closeActiveColorPicker();
-    closeActivePicker();
-    openCommandPalette({ commands: buildPaletteCommands(), triggerEl: document.activeElement });
+    openCommandPalette({ commands: buildPaletteCommands(), triggerEl: document.activeElement, onError: e => toast(e.message, 'error') });
     return;
   }
-  if (((e.code === 'Slash' && !e.shiftKey) || !e.code && e.key === '/') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (command || e.shiftKey) return;
+  if (e.code === 'Slash' && !e.altKey) {
     const search = [...document.querySelectorAll('[name=filter], [name=catalogBrowse], [name=estimatorSearch], [name=priceSearch]')].find(el => !el.closest('details:not([open]), [hidden]') && !el.disabled);
     if (search) { e.preventDefault(); search.focus?.(); search.select?.(); }
     return;
   }
   const views = ['report', 'catalog', 'settings', 'data'];
-  if (e.shiftKey || typing) return;
-  if (view==='settings' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (view==='settings' && !e.altKey) {
     const action = {KeyP:'copy',KeyI:'import'}[e.code];
     if(action) {
       e.preventDefault();
@@ -2530,8 +2550,8 @@ document.addEventListener?.('keydown', e => {
       return;
     }
   }
-  const idx = e.code ? ['Digit1','Digit2','Digit3','Digit4'].indexOf(e.code) : ['1','2','3','4'].indexOf(e.key);
-  if (idx >= 0 && ((e.altKey && !e.ctrlKey && !e.metaKey) || (!typing && !e.ctrlKey && !e.metaKey && !e.altKey))) {
+  const idx = ['Digit1','Digit2','Digit3','Digit4'].indexOf(e.code);
+  if (idx >= 0) {
     e.preventDefault();
     view = views[idx];
     render();
@@ -2540,19 +2560,31 @@ document.addEventListener?.('keydown', e => {
 });
 
 let refreshTimer;
-chrome.runtime.onMessage.addListener(m => {
+function deferWhileEditing() {
+  if (!busy && !document.querySelector('.model-picker [aria-expanded=true], .color-popover:not([hidden])')) return false;
+  deferredRefresh = true;
+  return true;
+}
+function resumeRefresh() {
+  if (!deferredRefresh || busy) return;
+  deferredRefresh = false;
+  scheduleRefresh();
+}
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    if (deferWhileEditing()) return;
+    deferredRefresh = false;
+    load({background:true}).catch(e => toast(e.message, 'error'));
+  }, 180);
+}
+function onRuntimeMessage(m) {
   if (m.type === 'changed' || m.type === 'context' && m.tabId === tabId) {
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => {
-      if (busy || document.querySelector('.model-picker [aria-expanded=true]') || document.querySelector('.color-popover:not([hidden])')) {
-        deferredRefresh = true;
-        return;
-      }
-      load(view === 'report').catch(e => toast(e.message, 'error'));
-    }, 180);
+    scheduleRefresh();
   }
   if (m.type === 'view' && m.tabId === tabId) { if(m.scope) { reportScope=scopeOf(m.scope); periodFilter='all'; } view = m.view === 'settings' ? 'settings' : 'report'; render(); }
-});
+}
+chrome.runtime.onMessage.addListener(onRuntimeMessage);
 
 async function start() {
   if (!tabId) {
@@ -2587,10 +2619,15 @@ if (topbar && typeof ResizeObserver !== 'undefined') {
   topbarObserver.observe(topbar);
 }
 window.addEventListener?.('pagehide', e => {
-  flushPendingSettings();
+  flushPendingSettings(!!e?.persisted);
+  loadSequence++;
+  clearTimeout(refreshTimer);
+  deferredRefresh = false;
+  closeActivePicker();
+  closeActiveColorPicker();
   if (!e?.persisted) {
+    chrome.runtime.onMessage.removeListener?.(onRuntimeMessage);
     systemTheme?.removeEventListener?.('change',syncSystemTheme);
-    clearTimeout(refreshTimer);
     clearTimeout(toast.timer);
     stickyControlsObserver?.disconnect?.();
     stickyControlsObserver = null;
@@ -2598,4 +2635,5 @@ window.addEventListener?.('pagehide', e => {
     topbarObserver = null;
   }
 });
+window.addEventListener?.('pageshow', e => { if (e.persisted) scheduleRefresh(); });
 start().catch(showBootError);

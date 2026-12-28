@@ -38,7 +38,7 @@
 .burn-dot { stroke-width:1.6; fill:currentColor; }
 .burn-dot.is-estimate { fill:var(--surface); }
 .week-chart .day-column { grid-row:1; z-index:1; display:flex; align-items:end; justify-content:center; padding:0; min-height:40px; line-height:1.4; min-width:0; border:0; border-radius:6px; background:none; color:var(--muted); }
-.week-chart .day-column small { font-size:11px; font-weight:520; padding-top:105%; }
+.week-chart .day-column small { font-size:12px; font-weight:520; padding-top:105%; }
 .week-chart .day-column:last-child, .week-chart .day-column.is-current { color:var(--text); }
 .week-chart .day-column.is-current, .week-chart .day-column:hover:not(:disabled) { background:color-mix(in srgb,var(--text) 6%,transparent); }
 .week-chart .day-column[data-state=unknown] small { text-decoration:underline dotted; }
@@ -88,12 +88,12 @@
 .trend-change { margin-inline-start:auto; }
 .burn-prior { stroke:var(--muted); stroke-width:1.2; stroke-dasharray:3 4; }
 .burn-prior-dot { fill:var(--muted); stroke:none; }
-.burn-dot[data-level] { color:var(--cap-color); stroke:currentColor; }
+.burn-dot[data-level] { color:inherit; stroke:currentColor; }
 .week-chart .day-column small { white-space:nowrap; padding-top:0; }
 .week-chart .day-column { padding-top:min(15cqi,66px); }
 @container (max-width:295px) {
   .trend-head .runway-metrics { gap:4px; }
-  .week-chart .day-column small { font-size:10px; white-space:normal; }
+  .week-chart .day-column small { white-space:normal; }
 }
 @media (forced-colors:active) {
   .burn-dot[data-level] { color:CanvasText; }

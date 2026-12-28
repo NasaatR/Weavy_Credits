@@ -6,7 +6,26 @@ const {window,document}=parseHTML('<html><body></body></html>');globalThis.docum
 const entries=[{name:'Gemini Nano Banana',model:'Gemini',aliases:['fal-ai/nano-banana'],hint:'По параметрам'},{name:'Recraft V3',model:'Recraft',aliases:[],hint:'5 кр.'}];
 const setup=({onSelect=async()=>{},value='',...options}={})=>{const box=modelPicker({entries,value,onSelect,...options});document.body.replaceChildren(box);return {box,input:box.querySelector('input'),list:box.querySelector('[role=listbox]')};};
 const tick=()=>new Promise(r=>setTimeout(r,1));
-const key=(input,key)=>{const e=new window.Event('keydown');e.key=key;e.preventDefault=()=>{};input.onkeydown(e);};
+const key=(input,code,extra={})=>{const e=new window.Event('keydown');Object.assign(e,{key:code,code},extra);e.preventDefault=()=>{};input.onkeydown(e);};
+
+test('IME, repeat and modified Enter cannot commit a model or dismiss its options',async()=>{
+ const selected=[],h=setup({onSelect:async target=>selected.push(target)});
+ h.input.onfocus();key(h.input,'ArrowUp');
+ for(const extra of [{isComposing:true},{keyCode:229},{repeat:true},{ctrlKey:true}]){
+  key(h.input,'Enter',extra);key(h.input,'Escape',extra);
+  assert.equal(h.list.hidden,false);
+ }
+ assert.deepEqual(selected,[]);
+ key(h.input,'NumpadEnter',{key:'Unidentified'});await tick();
+ assert.deepEqual(selected,['Recraft']);
+});
+
+test('Tab followed by native blur closes the model menu only once',()=>{
+ let closed=0;
+ const h=setup({onClose:()=>closed++});
+ h.input.onfocus();key(h.input,'Tab',{shiftKey:true});h.input.onblur();
+ assert.equal(closed,1);
+});
 
 test('one field searches aliases and saves the clicked model without extra buttons',async()=>{
  const selected=[],h=setup({onSelect:async target=>selected.push(target)});h.input.onfocus();h.input.value='fal-ai/nano';h.input.oninput();

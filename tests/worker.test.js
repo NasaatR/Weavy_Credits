@@ -103,6 +103,19 @@ test('an observed model can be selected without promoting its current quote to a
  await send({type:'redo'});assert.ok((await send({type:'get'})).state.rates.some(x=>x.id==='undo-cat-1'));
 });
 
+test('reading a manual rate never spends the six-hour automatic refresh interval',async()=>{
+ const oldFetch=globalThis.fetch,oldManifest=chrome.runtime.getManifest;
+ let fetches=0;
+ try{
+  chrome.runtime.getManifest=()=>({version:VERSION});
+  globalThis.fetch=async()=>{fetches++;throw Error('Network disabled');};
+  await send({type:'settings',settings:{fxMode:'manual'}});
+  await send({type:'get'});await send({type:'quick'});
+  assert.equal(fetches,0);
+  assert.equal(session.fxLastAttempt,undefined);
+ }finally{globalThis.fetch=oldFetch;chrome.runtime.getManifest=oldManifest;}
+});
+
 test('MV3 FX auto-refresh persists throttle timestamp in session storage across worker restarts',async()=>{
  const oldFetch=globalThis.fetch,oldManifest=chrome.runtime.getManifest;
  let fetches=0;
@@ -140,6 +153,36 @@ test('slow FX refresh runs network fetch outside storage queue without blocking 
 test('route and capture reject trusted senders without a Weavy tab cleanly',async()=>{
  assert.match((await send({type:'route',url:'https://app.weavy.ai/open-a',title:'A'},ui)).error,/вкладка/i);
  assert.match((await send({type:'capture',runs:[]},ui)).error,/вкладка/i);
+});
+
+test('a late CBR response cannot replace a manual rate set during the request',async()=>{
+ const oldFetch=globalThis.fetch;
+ const {promise,resolve}=Promise.withResolvers();
+ globalThis.fetch=()=>promise;
+ try{
+  const pending=send({type:'refreshFx'});
+  await send({type:'settings',settings:{rubPerUsd:93.125}});
+  const today=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow'}).format(new Date());
+  resolve({ok:true,text:async()=>`<ValCurs Date="${today}"><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>82,25</Value></Valute></ValCurs>`});
+  assert.match((await pending).error,/курс/i);
+  const {settings}=(await send({type:'get'})).state;
+  assert.equal(settings.fxMode,'manual');
+  assert.equal(settings.rubPerUsd,93.125);
+ }finally{globalThis.fetch=oldFetch;}
+});
+
+test('one pending node lookup is consumed only once even with two simultaneous requests',async()=>{
+ session['pending:11']={nodeId:'node-A'};
+ const replies=await Promise.all([send({type:'pending'},page(11)),send({type:'pending'},page(11))]);
+ assert.deepEqual(replies,[{nodeId:'node-A'},null]);
+ assert.ok(!Object.hasOwn(session,'pending:11'));
+});
+
+test('a synchronous side panel API exception is returned to the calling dock',async()=>{
+ const original=chrome.sidePanel.open;
+ chrome.sidePanel.open=()=>{throw Error('Missing user gesture');};
+ try{assert.deepEqual(await send({type:'open'},page(11)),{error:'Missing user gesture'});}
+ finally{chrome.sidePanel.open=original;}
 });
 
 test('popup and options running in an extension tab are trusted only on exact UI paths',async()=>{

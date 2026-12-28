@@ -25,6 +25,11 @@ function trusted(sender){
 function fromWeavy(sender){try{return sender.tab&&sender.id===chrome.runtime.id&&new URL(sender.url).origin==='https://app.weavy.ai';}catch{return false;}}
 const buckets=new Map();
 function limit(tab){const now=Date.now();if(buckets.size>1000)for(const [k,v]of buckets)if(now-v.at>60000)buckets.delete(k);const b=buckets.get(tab)||{at:now,n:0};if(now-b.at>60000){b.at=now;b.n=0;}b.n++;buckets.set(tab,b);return b.n<=3000;}
+async function readView(){
+ const s=await read();
+ if(chrome.runtime.getManifest && s.settings.fxMode==='auto')maybeRefreshFx();
+ return s;
+}
 async function route(m,sender,receivedAt){
  const page=fromWeavy(sender),ui=trusted(sender);if(!page&&!ui)throw Error('Источник сообщения не разрешён');
  const allowed=['hello','capture','open','route','findResult'];if(page&&!allowed.includes(m.type))throw Error('Сообщение страницы не разрешено');
@@ -42,7 +47,7 @@ async function route(m,sender,receivedAt){
   return buildPitch(rows,settings,{scope:m.scope,mappings:s.mappings});
  }
  if(m.type==='quick'){
-  const s=await read(),current=await context(m.tabId);
+  const s=await readView(),current=await context(m.tabId);
   const url=safeUrl(m.url);
   const matches=url?Object.keys(s.files).filter(k=>s.files[k].url===url):[];
   const active=current?.url===url&&matches.includes(current.fileKey)?current.fileKey:matches.length===1?matches[0]:null;
@@ -53,7 +58,7 @@ async function route(m,sender,receivedAt){
   const {owners,...session}=view;
   return {files,active,fk,settings:s.settings,scope,session,updatedAt:s.updatedAt,...fileSummary(subset,fk,new Date(),scope==='history'?null:rows=>sessionTrend(rows,scope==='tab'?view.tabSince:view.since))};
  }
- if(m.type==='hello'){const s=await read();
+ if(m.type==='hello'){const s=await readView();
  if(m.compact)return {settings:s.settings,profiles:s.profiles.filter(p=>p.enabled)};
  return {settings:s.settings,profiles:s.profiles,runs:Object.values(s.runs),files:s.files,rates:s.rates,mappings:s.mappings,modelAssignments:s.modelAssignments,budgets:s.budgets||{},accountPrices:s.native?.accountPrices||{}};}
  if(m.type==='route'){
@@ -88,7 +93,7 @@ async function route(m,sender,receivedAt){
   await write(s,before?()=>recordCapture(s,sender,before,moves,receivedAt):null);return {count};
  }
  
- if(m.type==='get'){const s=await read();const bytes=JSON.stringify(s).length;return {state:s,context:await context(m.tabId),session:await readSession(m.tabId),bytes};}
+ if(m.type==='get'){const s=await readView();const bytes=JSON.stringify(s).length;return {state:s,context:await context(m.tabId),session:await readSession(m.tabId),bytes};}
  const s=await read();
  if(m.type==='diagnostics'){const analysis=pricingAudit(Object.values(s.runs),s.rates,s.mappings,s.settings,s.modelAssignments),focusModels=analysis.records.filter(r=>r.cost.kind==='unknown'||r.cost.min!==r.cost.max).flatMap(r=>[r.model,r.modelHint,...r.outputs.map(o=>o.model)]);return {version:VERSION,createdAt:new Date().toISOString(),integration:'saved-history-catalog-estimates',schemas:s.diagnostics,native:nativeDiagnostics(s,{focusModels}),analysis};}
  if(m.type==='settings'){
@@ -142,20 +147,39 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
  if(m.type==='changed'||m.type==='context')return;
  if(m.type==='open'&&fromWeavy(sender)){
   // Keep the open call in the original user-gesture turn.
-  const p=chrome.sidePanel.open({tabId:sender.tab.id});
+  let p;
+  try{p=chrome.sidePanel.open({tabId:sender.tab.id});}
+  catch(e){reply({error:e.message||'Не удалось открыть панель'});return;}
   p.then(async()=>{const view=m.view==='settings'?'settings':'report';await chrome.storage.session.set({['view:'+sender.tab.id]:view,['scope:'+sender.tab.id]:'history'});chrome.runtime.sendMessage({type:'view',tabId:sender.tab.id,view,scope:'history'}).catch(()=>{});reply({ok:true});}).catch(e=>reply({error:e.message}));return true;
  }
- if(m.type==='pending'&&fromWeavy(sender)){chrome.storage.session.get('pending:'+sender.tab.id).then(async d=>{await chrome.storage.session.remove('pending:'+sender.tab.id);reply(d['pending:'+sender.tab.id]||null);}).catch(e=>reply({error:e.message||'Ошибка сессии'}));return true;}
+ if(m.type==='pending'&&fromWeavy(sender)){
+  // Serialize the take with locate(), other consumers and tab cleanup.
+  const key='pending:'+sender.tab.id;
+  queue=queue.then(async()=>{
+   const entry=(await chrome.storage.session.get(key))[key];
+   if(entry)await chrome.storage.session.remove(key);
+   reply(entry||null);
+  }).catch(e=>reply({error:e?.message||'Ошибка сессии'}));
+  return true;
+ }
  if(m.type==='position'&&fromWeavy(sender)){queue=queue.then(async()=>{const s=await read();s.settings=cleanSettings({...s.settings,position:m.position});await write(s);reply({ok:true});}).catch(e=>reply({error:e?.message||'Ошибка хранилища'}));return true;}
  if(m.type==='refreshFx'&&trusted(sender)){
   // Run external network fetch outside the storage queue so slow CBR responses never stall panel/capture traffic.
+  const request=++fxRevision;
+  explicitFx=request;
   fetchCbrUsd().then(quote=>{
-   const writeQuote=queue.then(async()=>{const s=await read();s.settings={...s.settings,rubPerUsd:quote.rate,fxMode:'auto',fxDate:quote.date,fxSource:quote.source};await write(s);return {ok:true};});
+   const writeQuote=queue.then(async()=>{
+    const s=await read();
+    if(request!==fxRevision)throw Error('Курс уже изменён. Проверьте текущее значение.');
+    s.settings={...s.settings,rubPerUsd:quote.rate,fxMode:'auto',fxDate:quote.date,fxSource:quote.source};
+    await write(s);return {ok:true};
+   });
    queue=writeQuote.catch(()=>{});
    return writeQuote;
-  }).then(reply).catch(e=>reply({error:e?.message||'Ошибка обновления курса ЦБ'}));return true;
+  }).finally(()=>{if(explicitFx===request)explicitFx=0;}).then(reply).catch(e=>reply({error:e?.message||'Ошибка обновления курса ЦБ'}));return true;
  }
- if(['get','hello','quick'].includes(m.type)&&chrome.runtime.getManifest&&(trusted(sender)||fromWeavy(sender)))maybeRefreshFx();
+ if(trusted(sender) && (['undo','redo','restore'].includes(m.type) ||
+    m.type==='settings' && ['fxMode','rubPerUsd','fxDate'].some(k=>Object.hasOwn(m.settings??{},k))))fxRevision++;
  const receivedAt=Date.now();
  queue=queue.then(()=>route(m,sender,receivedAt)).then(reply).catch(e=>reply({error:e.message||'Ошибка хранилища'}));return true;
 });
@@ -169,20 +193,27 @@ chrome.tabs.onRemoved.addListener(id=>{
  }).catch(()=>{});
 });
 
-let fxPending=false,fxLastAttempt=0;
+// This revision only orders requests in flight. The last attempt survives SW restarts.
+let fxPending=false,fxLastAttempt=0,fxRevision=0,explicitFx=0;
 async function maybeRefreshFx(){
- if(fxPending||Date.now()-fxLastAttempt<6*3600000)return;
+ if(fxPending||explicitFx||Date.now()-fxLastAttempt<6*3600000)return;
+ const request=fxRevision;
  fxPending=true;
  try{
   const stored=await chrome.storage?.session?.get?.('fxLastAttempt')?.catch?.(()=>null);
   const last=Math.max(fxLastAttempt,Number(stored?.fxLastAttempt)||0);
   if(Date.now()-last<6*3600000){fxLastAttempt=last;return;}
+  if(request!==fxRevision)return;
   fxLastAttempt=Date.now();
   await chrome.storage?.session?.set?.({fxLastAttempt})?.catch?.(()=>{});
-  const s=await queue.then(()=>read());
-  if(s.settings.fxMode!=='auto')return;
   const q=await fetchCbrUsd();
-  queue=queue.then(async()=>{const current=await read();if(current.settings.fxMode!=='auto')return;if(current.settings.rubPerUsd===q.rate&&current.settings.fxDate===q.date)return;current.settings={...current.settings,rubPerUsd:q.rate,fxDate:q.date,fxSource:q.source};await write(current);}).catch(()=>{});
+  queue=queue.then(async()=>{
+   const current=await read();
+   if(request!==fxRevision||current.settings.fxMode!=='auto')return;
+   if(current.settings.rubPerUsd===q.rate&&current.settings.fxDate===q.date)return;
+   current.settings={...current.settings,rubPerUsd:q.rate,fxDate:q.date,fxSource:q.source};
+   await write(current);
+  }).catch(()=>{});
   await queue;
  }catch{}finally{fxPending=false;}
 }

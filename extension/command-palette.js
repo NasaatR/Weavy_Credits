@@ -1,3 +1,5 @@
+import {plainKey} from './keyboard.js';
+
 let paletteSeq = 0;
 
 export function filterPaletteCommands(commands = [], query = '') {
@@ -20,6 +22,7 @@ export function filterPaletteCommands(commands = [], query = '') {
 export function openCommandPalette({
   commands = [],
   triggerEl = null,
+  onError,
   initialQuery = ''
 } = {}) {
   const existing = document.querySelector('dialog.cmd-dialog[open]');
@@ -114,12 +117,12 @@ export function openCommandPalette({
   };
 
   const execute = async cmd => {
-    if (!cmd) return;
+    if (closed || !cmd) return;
     closePalette(false);
     try {
       await cmd.run?.();
-    } catch {
-      // Command handlers surface user errors via toast; avoid unhandled rejection in palette.
+    } catch (error) {
+      onError?.(error);
     } finally {
       if (!document.querySelector('dialog[open]') && (!document.activeElement || document.activeElement === document.body)) {
         if (returnTarget && typeof returnTarget.focus === 'function' && returnTarget.isConnected) {
@@ -196,8 +199,8 @@ export function openCommandPalette({
 
   input.addEventListener('input', draw);
   input.addEventListener('keydown', e => {
-    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.getModifierState?.('AltGraph')) return;
-    const key=e.code || e.key;
+    if (closed || !plainKey(e)) return;
+    const key=e.code;
     if (key === 'ArrowDown') {
       e.preventDefault();
       if (optionEls.length) activate((active + 1) % optionEls.length);
@@ -208,7 +211,7 @@ export function openCommandPalette({
       if (optionEls.length) { e.preventDefault(); activate(0); }
     } else if (key === 'End') {
       if (optionEls.length) { e.preventDefault(); activate(optionEls.length - 1); }
-    } else if ((key === 'Enter' || key === 'NumpadEnter') && !e.repeat) {
+    } else if (key === 'Enter' || key === 'NumpadEnter') {
       e.preventDefault();
       if (active >= 0 && filtered[active]) execute(filtered[active]);
     } else if (key === 'Escape') {

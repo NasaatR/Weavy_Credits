@@ -7,7 +7,7 @@ header{padding:14px 16px 10px}
 .mark{width:28px;height:28px;display:grid;place-items:center;flex:none;border-radius:8px;font-weight:840;letter-spacing:-1px;background:var(--text);color:var(--bg)}
 #title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;letter-spacing:.045em}
 button,select,textarea{font:inherit;color:inherit;min-width:0;border:1px solid var(--border);border-radius:8px;background:var(--surface);padding:7px 10px;cursor:pointer;min-height:32px;accent-color:var(--accent)}
-button{font-size:13px;font-weight:550;transition:background-color .15s,transform .15s}
+button{font-size:13px;font-weight:550;transition:background-color .15s,color .15s,border-color .15s,transform .15s}
 button:hover:not(:disabled),select:hover{background:var(--surface2,var(--surface))}
 button:disabled,select:disabled{opacity:.6;cursor:default}
 button:active:not(:disabled){transform:scale(.965)}
@@ -20,7 +20,7 @@ select,textarea{width:100%;text-overflow:ellipsis;cursor:pointer}
 textarea{cursor:text}
 #metrics{margin-top:10px;--font:14px}
 .label,.periods span,#coverage,#status,.credits{font-size:12px;color:var(--muted)}
-#amount{font-size:38px;line-height:1.16;font-weight:655;letter-spacing:-.04em;margin:3px 0}
+#amount{font-size:34px;line-height:1.16;font-weight:700;letter-spacing:-.035em;margin:1px 0}
 #amount small{font-size:15px;letter-spacing:0;font-weight:500;color:var(--muted)}
 #coverage{margin-top:5px}
 #budget{margin-top:12px;font-size:12px}
@@ -33,10 +33,10 @@ textarea{cursor:text}
 footer{padding:10px 16px;background:var(--bg);border-top:1px solid var(--border)}
 .actions button{min-height:36px}
 #report{background:var(--accent);color:var(--accent-text);flex:1}
-#report:hover{filter:contrast(.75)}
+#report:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 87%,var(--accent-text));color:var(--accent-text)}
 #dock[aria-pressed=true]{border-color:var(--text)}
 #dock[aria-pressed=true]::before{content:"✓ "}
-.credits{font-size:11px;margin-top:10px}
+.credits{font-size:12px;margin-top:10px}
 #empty{padding:8px 0}
 #status:empty{display:none}
 ::selection{background:var(--text);color:var(--bg)}
@@ -45,7 +45,7 @@ footer{padding:10px 16px;background:var(--bg);border-top:1px solid var(--border)
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;transform:none!important}}
 /* Fit the common case in the toolbar window. Details and dialogs scroll. */
 .headline{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
-#currency{display:grid;font-size:13px;font-weight:550;text-align:right}
+#currency{display:grid;margin-inline-start:auto;font-size:14px;font-weight:600;text-align:right}
 #metrics #coverage{margin-top:0}
 #metrics #amount{margin:0}
 #metrics .periods div{padding-block:3px}
@@ -59,7 +59,6 @@ header{padding-block:10px 7px}
 #scopes .report-scope{margin:8px 0 0;background:var(--surface)}
 #metrics{margin-top:7px}
 #metrics[aria-busy=true]{opacity:.64;pointer-events:none}
-#amount{font-size:34px;margin:1px 0}
 #budget,.periods{margin-top:7px}
 .periods div{padding:5px 9px;gap:0}
 .periods strong{font-size:14px}
@@ -96,7 +95,7 @@ dialog input[aria-invalid=true]{outline:1px dashed var(--text)}
 .slider-row input[type=range]{min-width:0;flex:1;cursor:pointer;touch-action:manipulation}
 .num-unit-wrap input{width:98px}
 .reset-icon-btn{font-size:17px;padding:3px 8px}
-.extended-badge{font-size:11px;color:var(--muted)}
+.extended-badge{font-size:12px;color:var(--muted)}
 .snapshot-copy-status:not(:empty){display:block;margin-top:8px}
 .snapshot-validation{margin-block:8px;font-size:13px;overflow-wrap:anywhere}
 .snapshot-diff-list{list-style:none;padding:0;max-height:100px;overflow:auto}
@@ -151,11 +150,15 @@ header { padding-block:7px 5px; }
 #metrics .periods div { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:0 6px; padding-block:4px; }
 #metrics .runway { margin-block:5px 3px; padding-top:5px; }
 #metrics .pitch-bar { margin-block:3px 4px; padding-top:4px; }
-#metrics .pitch-info span { font-size:11px; }
+#metrics .pitch-info span { font-size:12px; }
 #metrics .pitch-info strong { line-height:1.2; }
 #metrics .pitch-bar button { padding-inline:5px; }
 @media (max-width:350px) {
-  #metrics .pitch-info strong { font-size:11px; }
   #metrics .pitch-bar button { padding-inline:4px; }
-  #metrics .pitch-info span { font-size:10px; }
+}
+@media (max-width:310px) {
+  #metrics .pitch-bar { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  #metrics .pitch-info { grid-column:1/-1; display:flex; flex-wrap:wrap; justify-content:space-between; }
+  .credits { flex-wrap:wrap; gap:4px; }
+  #quick-settings { order:1; width:100%; }
 }

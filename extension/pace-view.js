@@ -1,4 +1,5 @@
 import {capLevel} from './budget.js';
+import {blocksShortcut, plainKey} from './keyboard.js';
 const numbers = new Intl.NumberFormat('ru-RU', {maximumFractionDigits:2});
 export const formatCredits = n => !Number.isFinite(n) ? '—' :
   (n > 0 && n < 0.01 ? '<0,01' : numbers.format(n));
@@ -99,8 +100,8 @@ export function sparkline(days, note, caption, prior=[], cap=null, threshold=80)
     button.addEventListener('click',select);
     button.addEventListener('pointerenter',()=>show(i));
     button.addEventListener('keydown',e=>{
-      if (e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.isComposing) return;
-      const next={ArrowLeft:Math.max(i-1,0),ArrowRight:Math.min(i+1,days.length-1),Home:0,End:days.length-1}[e.code||e.key];
+      if (!plainKey(e) || blocksShortcut(e)) return;
+      const next={ArrowLeft:Math.max(i-1,0),ArrowRight:Math.min(i+1,days.length-1),Home:0,End:days.length-1}[e.code];
       if (!Number.isInteger(next)) return;
       e.preventDefault();
       nodes[next].button.focus();
@@ -143,7 +144,7 @@ export function paceView(p,trend=null,threshold=80) {
     button.dataset.reportAction='trend'+n;
     button.addEventListener('click',()=>{period=n;draw();});
     button.addEventListener('keydown',e=>{
-      if(e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowRight','ArrowLeft'].includes(e.code))return;
+      if(!plainKey(e)||!['ArrowRight','ArrowLeft'].includes(e.code)||blocksShortcut(e))return;
       e.preventDefault();
       const other=buttons[n===7?1:0];
       other.focus();other.click();

@@ -34,6 +34,23 @@ test('individual generation model selection stays scoped to that generation',asy
 });
 test('clear file selection does not retain previous total',async()=>{await click('Сбросить выбор');assert.equal(document.querySelector('.total').firstChild.textContent,'—');await click('Только этот файл');assert.ok(document.querySelector('.total').textContent.includes('150'));});
 test('summary includes currency assumptions and coverage',async()=>{await click('Копировать сводку');assert.ok(copied.includes('Средняя оценка: 150'));assert.ok(!copied.includes('Отдельная оценка:'));assert.ok(copied.includes('2/3'));assert.ok(copied.includes('1 USD = 84,0954 RUB'));});
+test('summary retries only on user request and offers plain text on denial',async()=>{
+ const previous=navigator.clipboard.writeText;
+ let writes=0;
+ navigator.clipboard.writeText=async()=>{writes++;throw Error('Denied');};
+ try{
+  await click('Копировать сводку');
+  const dialog=document.querySelector('.diagnostics-dialog');
+  assert.equal(writes,1);
+  assert.match(dialog.textContent,/Скачать TXT/);
+  assert.equal(dialog.querySelector('textarea').value,copied);
+  assert.equal(button('Копировать сводку').querySelector('.copy-check'),null);
+  navigator.clipboard.writeText=previous;
+  await click('Копировать ещё раз');
+  assert.ok(button('Копировать сводку').querySelector('.copy-check'));
+  assert.equal(dialog.isConnected,false);
+ }finally{navigator.clipboard.writeText=previous;}
+});
 test('theme toggles and settings contain required defaults',async()=>{document.querySelector('#theme').click();await tick();assert.ok(document.body.classList.contains('light'));await click('Настройки');assert.equal(document.querySelector('[name=fontSize]').value,'14');assert.equal(document.querySelector('[name=usdPer10k]').value,String(10000/120));assert.equal(document.querySelector('[name=rubPerUsd]').value,'84.0954');assert.ok(button('Сбросить положение панели'));});
 test('data screen discloses unverified integration, supports diagnostics export',async()=>{await click('Данные');assert.ok(document.querySelector('main').textContent.includes('Для полного расхода за всё время ещё нужен источник сумм списаний'));assert.ok(button('Скачать диагностику'));assert.ok(button('Импорт JSON'));});
 test('data screen presents direct diagnostic copying with its result status',()=>{const b=button('Копировать диагностику');assert.ok(b);assert.ok(b.classList.contains('primary'));assert.ok(document.querySelector('.diagnostics-copy-status[role=status]'));assert.ok(document.querySelector('main').textContent.includes('Ctrl+V'));});
@@ -220,6 +237,24 @@ test('Wave 2: estimator templates, search filter, item steppers, budget guardrai
  await click('+ Шаблон');
  assert.equal(state.settings.estimatorTemplates.length,1);
  assert.equal(state.settings.estimatorTemplates[0].name,'Мой пайплайн');
+ const remove=document.querySelector('.estimator-templates .preset-del-btn');
+ const original=chrome.runtime.sendMessage;
+ let deletes=0;
+ chrome.runtime.sendMessage=async m=>{
+  if(m.settings?.estimatorTemplates){
+   deletes++;
+   assert.deepEqual(m.expected.estimatorTemplates,state.settings.estimatorTemplates);
+   return {error:'Template changed'};
+  }
+  return original(m);
+ };
+ try{
+  remove.click();remove.click();await tick();
+  assert.equal(deletes,1);
+  assert.equal(remove.disabled,false);
+  assert.match(document.querySelector('#message').textContent,/Template changed/);
+  assert.equal(state.settings.estimatorTemplates.length,1);
+ }finally{chrome.runtime.sendMessage=original;}
 });
 
 test('Wave 2: command palette opens via topbar button or Ctrl+K, filters presets/views, and executes',async()=>{
@@ -231,7 +266,7 @@ test('Wave 2: command palette opens via topbar button or Ctrl+K, filters presets
  const input=dlg.querySelector('.cmd-input');
  input.value='Glass';input.dispatchEvent(new window.Event('input',{bubbles:true}));
  const enterEv=new window.Event('keydown',{bubbles:true});
- enterEv.key='Enter';enterEv.preventDefault=()=>{};
+ enterEv.key=enterEv.code='Enter';enterEv.preventDefault=()=>{};
  input.dispatchEvent(enterEv);
  await tick();
  assert.equal(state.settings.appearance.dockBlur,18);
@@ -239,7 +274,7 @@ test('Wave 2: command palette opens via topbar button or Ctrl+K, filters presets
 
  // Ctrl+K opens palette and switches to Settings
  const ctrlK=new window.Event('keydown',{bubbles:true});
- ctrlK.key='k';ctrlK.ctrlKey=true;ctrlK.preventDefault=()=>{};
+ ctrlK.key='k';ctrlK.code='KeyK';ctrlK.ctrlKey=true;ctrlK.preventDefault=()=>{};
  document.dispatchEvent(ctrlK);await tick();
  dlg=document.querySelector('dialog.cmd-dialog');
  assert.ok(dlg && dlg.open);
@@ -352,7 +387,7 @@ test('Wave 4: time-window & status quick-filter chips, pace strip, daily breakdo
  assert.ok(dlg&&dlg.open);
  const inp=dlg.querySelector('.cmd-input');
  inp.value='за всё время';inp.dispatchEvent(new window.Event('input',{bubbles:true}));
- const enterEv=new window.Event('keydown',{bubbles:true});enterEv.key='Enter';enterEv.preventDefault=()=>{};
+ const enterEv=new window.Event('keydown',{bubbles:true});enterEv.key=enterEv.code='Enter';enterEv.preventDefault=()=>{};
  inp.dispatchEvent(enterEv);await tick();
  assert.equal(document.querySelector('.total').firstChild.textContent,'≈ 29');
  assert.ok(document.querySelector('.hero').textContent.includes('сохранённая история'));
@@ -391,7 +426,7 @@ test('Catalog Slash shortcut focuses visible catalogBrowse when estimator is clo
  assert.equal(focusedName,'estimatorSearch');
  est.removeAttribute('open');
 
- // In Settings, opening .color-popover must block single-key shortcuts (1-4, I, P) while allowing Ctrl+K.
+ // The open picker owns the keyboard, including Ctrl+K.
  await click('Настройки');
  const swatch=document.querySelector('#dock-appearance .color-swatch');
  assert.ok(swatch);
@@ -412,9 +447,139 @@ test('Catalog Slash shortcut focuses visible catalogBrowse when estimator is clo
 
  const ctrlK=new window.Event('keydown',{bubbles:true,cancelable:true});
  ctrlK.key='л';ctrlK.code='KeyK';ctrlK.ctrlKey=true;
- document.dispatchEvent(ctrlK);await tick();
- const cmdDlg=document.querySelector('dialog.cmd-dialog');
- assert.ok(cmdDlg&&cmdDlg.open);
+ pill.dispatchEvent(ctrlK);await tick();
+ assert.equal(ctrlK.defaultPrevented,false);
+ assert.equal(document.querySelector('dialog.cmd-dialog'),null);
+ assert.equal(pop.hidden,false);
+ pill.dispatchEvent(Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{code:'Escape'}));
  assert.equal(document.querySelector('.color-popover:not([hidden])'),null);
- cmdDlg.close();await tick();
+});
+
+test('panel shortcuts leave IME, editable targets and open model pickers alone',async()=>{
+ const press=(target,fields)=>{
+  const e=Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),fields);
+  target.dispatchEvent(e);
+  assert.equal(e.defaultPrevented,false);
+  assert.equal(document.querySelector('dialog.cmd-dialog'),null);
+ };
+ const ctrlK={key:'л',code:'KeyK',ctrlKey:true};
+ await click('Настройки');
+ for(const props of [{keyCode:229},{isComposing:true},{repeat:true},{code:''}])press(document.body,{...ctrlK,...props});
+ press(document.querySelector('input[name=title]'),ctrlK);
+ for(const attr of ['contenteditable','role']){
+  const field=document.createElement('div'),child=document.createElement('span');
+  field.setAttribute(attr,attr==='role'?'textbox':'plaintext-only');
+  field.append(child);document.body.append(field);
+  press(child,ctrlK);
+  press(child,{code:'Digit1'});
+  field.remove();
+ }
+ press(document.body,{keyCode:229,code:'Digit1'});
+ assert.ok(document.querySelector('#general-settings'));
+ const picker=document.createElement('div');
+ picker.className='model-options';document.body.append(picker);
+ press(document.body,ctrlK);press(document.body,{code:'Digit1'});picker.remove();
+});
+
+test('manual project selection survives background changes without a tab context',async()=>{
+ const original=chrome.runtime.sendMessage;
+ chrome.runtime.sendMessage=async m=>m.type==='get'?{...await original(m),context:null}:original(m);
+ try{
+  await click('Отчёт');
+  const refresh=async()=>{listeners[0]({type:'changed'});await new Promise(r=>nativeTimeout(r,240));};
+  await refresh();
+  const file=document.querySelector('.files input');
+  file.checked=true;file.onchange();
+  assert.ok(document.querySelector('.files input').checked);
+  await refresh();
+  assert.ok(document.querySelector('.files input').checked);
+ }finally{chrome.runtime.sendMessage=original;}
+});
+
+test('a late report refresh cannot rebuild a newly opened settings form',async()=>{
+ await click('Отчёт');
+ const original=chrome.runtime.sendMessage;
+ const started=Promise.withResolvers(),reply=Promise.withResolvers();
+ chrome.runtime.sendMessage=async m=>{
+  if(m.type!=='get')return original(m);
+  const result=await original(m);
+  started.resolve();
+  await reply.promise;
+  return result;
+ };
+ try{
+  listeners[0]({type:'changed'});
+  await started.promise;
+  await click('Настройки');
+  const input=document.querySelector('[name=fontSize]');
+  input.value='-';input.dispatchEvent(new window.Event('input'));
+  reply.resolve();await tick();
+  assert.ok(input.isConnected);
+  assert.equal(document.querySelector('[name=fontSize]').value,'-');
+ }finally{reply.resolve();chrome.runtime.sendMessage=original;}
+});
+
+test('switching themes during a dock edit keeps the final pending geometry',async()=>{
+ await click('Настройки');
+ const slider=document.querySelector('[name=borderRadius_slider]');
+ const radius=state.settings.appearance.borderRadius===17?19:17;
+ slider.value=String(radius);
+ slider.dispatchEvent(new window.Event('input'));
+ document.querySelector('#theme').click();
+ await tick();
+ assert.equal(state.settings.appearance.borderRadius,radius);
+ assert.equal(document.querySelector('[name=borderRadius]').value,String(radius));
+});
+
+test('preset changes appear only after acknowledgement and never evict a saved style at capacity',async()=>{
+ const previous=state.settings.customPresets,original=chrome.runtime.sendMessage;
+ const refresh=async()=>{listeners[0]({type:'changed'});await new Promise(r=>nativeTimeout(r,240));await click('Настройки');};
+ try{
+  state.settings.customPresets=[];
+  await refresh();
+  chrome.runtime.sendMessage=async m=>m.settings?.customPresets?{error:'Storage unavailable'}:original(m);
+  await click('+ В пресеты');
+  assert.ok(!document.querySelector('#dock-appearance .custom-preset-chip'));
+  assert.match(document.querySelector('#message').textContent,/Storage unavailable/);
+  chrome.runtime.sendMessage=original;
+  await click('+ В пресеты');
+  assert.equal(state.settings.customPresets.length,1);
+  assert.deepEqual(messages.filter(m=>m.settings?.customPresets).at(-1).expected.customPresets,[]);
+  chrome.runtime.sendMessage=async m=>m.settings?.customPresets?{error:'Storage unavailable'}:original(m);
+  document.querySelector('#dock-appearance .preset-del-btn').click();await tick();
+  assert.ok(document.querySelector('#dock-appearance .custom-preset-chip'));
+  chrome.runtime.sendMessage=original;
+  state.settings.customPresets=Array.from({length:20},(_,i)=>({id:'custom-'+i,name:'Test '+i,values:state.settings.appearance}));
+  await refresh();
+  const count=messages.filter(m=>m.settings?.customPresets).length;
+  await click('+ В пресеты');
+  assert.match(document.querySelector('#message').textContent,/20/);
+  assert.equal(messages.filter(m=>m.settings?.customPresets).length,count);
+  assert.equal(state.settings.customPresets[0].id,'custom-0');
+ }finally{chrome.runtime.sendMessage=original;state.settings.customPresets=previous;await refresh();}
+});
+
+test('a late appearance reply cannot delay the last write across pagehide',async()=>{
+ await click('Настройки');
+ const original=chrome.runtime.sendMessage;
+ const writes=[];
+ let release;
+ chrome.runtime.sendMessage=async m=>{
+  if(m.settings?.appearance){
+   writes.push(m.settings.appearance.borderRadius);
+   if(writes.length===1)await new Promise(r=>release=r);
+  }
+  return {ok:true};
+ };
+ try{
+  const slider=document.querySelector('[name=borderRadius_slider]');
+  slider.value='12';slider.dispatchEvent(new window.Event('change'));
+  slider.value='13';slider.dispatchEvent(new window.Event('input'));
+  window.dispatchEvent(Object.assign(new window.Event('pagehide'),{persisted:true}));
+  assert.deepEqual(writes,[12,13]);
+  release();await tick();
+  slider.value='15';slider.dispatchEvent(new window.Event('input'));
+  window.dispatchEvent(Object.assign(new window.Event('pagehide'),{persisted:true}));
+  assert.deepEqual(writes,[12,13,15]);
+ }finally{release?.();chrome.runtime.sendMessage=original;}
 });

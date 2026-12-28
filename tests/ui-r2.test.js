@@ -39,6 +39,12 @@ test('physical report keys work in RU and EN without hijacking typing, IME, shor
   assert.deepEqual(calls,['history','session','tab','md','csv','csv']);
   for (const prop of ['ctrlKey','metaKey','altKey','shiftKey','isComposing','repeat','defaultPrevented'])
     assert.equal(key('KeyM','ь',{[prop]:true}),false);
+  assert.equal(key('KeyM','ь',{keyCode:229}),false);
+  const popover=document.createElement('div');
+  popover.className='color-popover';
+  document.body.append(popover);
+  assert.equal(key('KeyM','ь'),false);
+  popover.remove();
   for (const tag of ['input','select','textarea'])
     assert.equal(key('KeyM','m',{target:document.createElement(tag)}),false);
   const dlg=document.createElement('dialog');

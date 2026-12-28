@@ -81,9 +81,38 @@ test('English snapshot preview describes booleans and leaves current values unto
   assert.equal(currentSettings.dock,true);
   assert.equal(area.value,'{"general":{"dock":false}}');
   assert.match(dlg.textContent,/Conflict/);
+  assert.match(dlg.textContent,/On → Off/);
   assert.equal(apply.disabled,false);
   dlg.close();
   setSettingsLanguage('ru');
+});
+
+test('a pending file read invalidates the previous snapshot and cannot replace a newer paste',async()=>{
+  const writes=[];
+  const dlg=openSettingsSnapshotDialog({currentSettings:initial().settings,onApply:async p=>writes.push(p)});
+  const area=dlg.querySelector('textarea'),apply=button(dlg,'Применить сейчас');
+  enter(area,'{"general":{"dock":false}}');
+  assert.equal(apply.disabled,false);
+  const create=document.createElement.bind(document);
+  let input,finish;
+  document.createElement=(...args)=>{
+    const node=create(...args);
+    if(args[0]==='input')input=node;
+    return node;
+  };
+  try{button(dlg,'Загрузить .json').click();}
+  finally{delete document.createElement;}
+  await tick();
+  input.files=[{size:25,text:()=>new Promise(r=>finish=r)}];
+  const pending=input.onchange();
+  assert.equal(apply.disabled,true);
+  apply.click();await tick();
+  assert.equal(writes.length,0);
+  enter(area,'{"general":{"fontSize":18}}');
+  finish('{"general":{"dock":false}}');await pending;
+  assert.equal(area.value,'{"general":{"fontSize":18}}');
+  assert.equal(apply.disabled,false);
+  dlg.close();
 });
 
 test('quick language selector switches both directions without writing project settings',()=>{
